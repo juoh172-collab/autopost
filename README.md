@@ -31,6 +31,22 @@ Catatan versi Playwright: versi dipin di `requirements.txt` (1.56.0) karena Play
 ## Membuat AutoPostFB.app
 Jalankan `./build_mac.sh` di Mac. Hasilnya di `dist/AutoPostFB.app`.
 
+## Menemukan grup otomatis
+Di GUI ada bagian **Temukan grup otomatis**:
+
+- **Ambil grup yang diikuti tiap akun** — aplikasi membuka halaman grup yang
+  diikuti tiap akun (`akun1.json`, `akun2.json`, `akun3.json`), mengumpulkan
+  link-nya, dan menggabungkannya ke daftar grup di bawah judul akun masing-masing
+  tanpa duplikat. Grup ini siap diposting dengan tombol **Mulai**.
+- **Cari grup** dari kata kunci — aplikasi mengumpulkan kandidat grup dari
+  pencarian Facebook dan menambahkannya ke daftar akun pertama. Aplikasi
+  **tidak** mengklik Gabung: gabung grupnya manual dulu (banyak grup punya
+  pertanyaan/aturan), dan grup yang belum diikuti akan dilewati saat posting.
+
+Di VPS, API yang sama tersedia di `POST /api/discover` dengan body
+`{"account": "akun1.json", "mode": "joined"}` atau
+`{"account": "akun1.json", "mode": "search", "keyword": "jual beli motor"}`.
+
 ## Posting anonim
 Secara bawaan aplikasi **mengutamakan posting anonim**: bila grup menyediakan
 tombol/switch "Posting anonim" (atau "Anonymous post"), mode itu diaktifkan

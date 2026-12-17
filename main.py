@@ -217,6 +217,54 @@ def is_anonymous_label(text):
     return bool(ANONYMOUS_LABEL_RE.search(str(text or "")))
 
 
+
+RESERVED_GROUP_SLUGS = {
+    "feed", "discover", "joins", "create", "search", "categories",
+    "notifications", "settings", "invite", "members", "events",
+}
+
+
+def extract_group_links(html):
+    """Ekstrak link grup unik dari HTML halaman Facebook.
+
+    Mengembalikan daftar URL kanonis https://www.facebook.com/groups/<id>/
+    untuk ID numerik maupun slug, tanpa halaman sistem grup.
+    """
+    found, seen = [], set()
+    for slug in re.findall(r"(?:facebook\.com)?/groups/([A-Za-z0-9._-]+)", str(html or "")):
+        slug = slug.strip(".")
+        if not slug or slug.lower() in RESERVED_GROUP_SLUGS:
+            continue
+        key = slug.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(f"https://www.facebook.com/groups/{slug}/")
+    return found
+
+
+def merge_groups_text(existing_text, account, urls, accounts):
+    """Gabungkan link grup hasil penemuan ke teks daftar grup per akun."""
+    try:
+        sections = parse_groups_by_account(existing_text, accounts)
+    except ValueError:
+        sections = {name: [] for name in accounts}
+    current = sections.setdefault(account, [])
+    known = {parse_group_target(u)["username"] for u in current if parse_group_target(u)}
+    added = 0
+    for url in urls:
+        target = parse_group_target(url)
+        if target and target["username"] not in known:
+            current.append(target["url"])
+            known.add(target["username"])
+            added += 1
+    lines = []
+    for name in accounts:
+        lines.append(f"[{name}]")
+        lines.extend(sections.get(name, []))
+    return "\n".join(lines) + "\n", added
+
+
 class FacebookGroupSpam:
     def __init__(self) -> None:
         print("[*] Memulai Playwright...")
@@ -799,36 +847,93 @@ class FacebookGroupSpam:
         except Exception as e:
             print(f"\t[-] Gagal komentar: {e}")
 
-    def add_groups_from_account(self, page, groups_list):
-        """Kunjungi halaman grup akun dan ekstrak group IDs numerik lalu tambahkan ke groups_list."""
-        print("\t[*] Mengumpulkan grup dari akun (halaman Groups)...")
-        try:
-            page.goto("https://web.facebook.com/groups", timeout=60000)
-            wait(5)
-        except Exception:
-            # lanjutkan walau gagal goto
+    def _collect_group_links(self, page, url, limit=100, max_scrolls=12):
+        """Buka halaman daftar/pencarian grup, scroll, kumpulkan link grup."""
+        page.goto(url, timeout=60000)
+        wait(5)
+        found, seen = [], set()
+        for _ in range(max_scrolls):
+            for link in extract_group_links(page.content()):
+                if link not in seen:
+                    seen.add(link)
+                    found.append(link)
+                    if len(found) >= limit:
+                        return found
+            try:
+                page.mouse.wheel(0, 4000)
+            except Exception:
+                page.keyboard.press("End")
             wait(2)
+        return found
 
-        html = page.content()
-        found = set()
-        try:
-            # cari pola facebook.com/groups/123456 atau /groups/123456
-            found.update(re.findall(r'facebook\.com/groups/(\d+)', html))
-            found.update(re.findall(r'/groups/(\d+)[/\"\']', html))
-        except Exception:
-            pass
+    def collect_joined_groups(self, page, limit=200):
+        """Daftar grup yang sudah diikuti akun ini."""
+        print("	[*] Mengumpulkan grup yang diikuti akun...")
+        return self._collect_group_links(
+            page, "https://web.facebook.com/groups/joins/", limit=limit)
 
-        # dedup dan bandingkan dengan yang sudah ada
-        existing = {extract_group_id(g.get('username') or g.get('url') or '') for g in groups_list if isinstance(g, dict)}
+    def search_groups(self, page, keyword, limit=30):
+        """Cari grup dari kata kunci. Hasilnya kandidat; belum tentu diikuti."""
+        from urllib.parse import quote_plus
+        keyword = str(keyword or "").strip()
+        if not keyword:
+            raise ValueError("Kata kunci pencarian grup kosong.")
+        print(f"	[*] Mencari grup: {keyword}")
+        return self._collect_group_links(
+            page,
+            f"https://web.facebook.com/search/groups/?q={quote_plus(keyword)}",
+            limit=limit)
+
+    def add_groups_from_account(self, page, groups_list):
+        """Tambahkan grup yang diikuti akun ke groups_list; kembalikan jumlah baru."""
+        found = self.collect_joined_groups(page)
+        existing = {
+            target["username"]
+            for g in groups_list
+            if isinstance(g, dict)
+            for target in [parse_group_target(g.get('url') or g.get('username') or '')]
+            if target
+        }
         added = 0
-        for gid in found:
-            if gid and gid not in existing:
-                groups_list.append({"name": gid, "username": gid, "status": "straight"})
-                existing.add(gid)
+        for url in found:
+            target = parse_group_target(url)
+            if target and target["username"] not in existing:
+                groups_list.append({"url": target["url"], "username": target["username"]})
+                existing.add(target["username"])
                 added += 1
-
         return added
-        
+
+
+def discover_groups(account_file, mode="joined", keyword="", limit=100):
+    """Temukan grup memakai sesi satu akun.
+
+    mode="joined": grup yang sudah diikuti akun (siap diposting).
+    mode="search": kandidat grup dari kata kunci (perlu gabung manual dulu;
+    fungsi ini tidak pernah mengklik Gabung dan tidak posting apa pun).
+    Mengembalikan daftar URL grup.
+    """
+    account_file = safe_session_filename(account_file)
+    if not os.path.exists(account_file):
+        raise ValueError(f"File sesi {account_file} belum ada.")
+    bot = FacebookGroupSpam()
+    try:
+        context = bot.browser.new_context(no_viewport=True)
+        try:
+            with open(account_file, encoding="utf-8") as f:
+                context.add_cookies(json.load(f))
+            page = context.new_page()
+            page.goto("https://web.facebook.com", timeout=60000)
+            wait(5)
+            if page.locator("input[name='email']").count() > 0:
+                raise ValueError(f"Sesi {account_file} mati; buat sesi login ulang.")
+            if mode == "search":
+                return bot.search_groups(page, keyword, limit=limit)
+            return bot.collect_joined_groups(page, limit=limit)
+        finally:
+            context.close()
+    finally:
+        bot.close()
+
 
 if __name__ == "__main__":
     FacebookGroupSpam().run()

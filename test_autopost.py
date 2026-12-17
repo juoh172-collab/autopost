@@ -82,6 +82,33 @@ class AnonymousLabelTest(unittest.TestCase):
             self.assertFalse(bot.is_anonymous_label(text), text)
 
 
+class DiscoverGroupsTest(unittest.TestCase):
+    def test_extract_group_links(self):
+        html = """
+        <a href="https://www.facebook.com/groups/123456/">A</a>
+        <a href="/groups/jualbelimotor/">B</a>
+        <a href="/groups/feed/">feed</a>
+        <a href="https://web.facebook.com/groups/123456/discussion">dup</a>
+        <a href="/groups/joins/">joins</a>
+        """
+        self.assertEqual(bot.extract_group_links(html), [
+            "https://www.facebook.com/groups/123456/",
+            "https://www.facebook.com/groups/jualbelimotor/",
+        ])
+
+    def test_merge_groups_text(self):
+        text, added = bot.merge_groups_text(
+            "[akun1.json]\nhttps://www.facebook.com/groups/111/\n"
+            "[akun2.json]\nhttps://www.facebook.com/groups/222/\n",
+            "akun1.json",
+            ["https://www.facebook.com/groups/111/",
+             "https://www.facebook.com/groups/333/"],
+            ["akun1.json", "akun2.json"])
+        self.assertEqual(added, 1)
+        self.assertIn("groups/333", text)
+        self.assertIn("groups/222", text)
+
+
 class ValidateDelaysTest(unittest.TestCase):
     def test_valid(self):
         self.assertIsNone(bot.validate_delays(10, 25, 120))
