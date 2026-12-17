@@ -292,6 +292,25 @@ def extract_group_links(html):
     return found
 
 
+def clean_discovered_name(name):
+    """Buang keterangan aktivitas dari nama grup hasil penemuan.
+
+    Tautan grup di halaman Facebook sering berbunyi
+    "Jual Beli iPhone Ciamis Terakhir aktif beberapa detik yang lalu";
+    yang dibutuhkan hanya nama grupnya.
+    """
+    name = " ".join(str(name or "").split())
+    name = re.split(
+        r"\s+(?:Terakhir aktif|Last active|Aktif terakhir)\b",
+        name, flags=re.I)[0]
+    name = re.split(r"\s+[·•]\s+", name)[0]
+    name = re.sub(
+        r"\s+\d[\d.,]*\s*(?:rb|ribu|jt|juta|k|m)?\s+"
+        r"(?:anggota|members?)\b.*$",
+        "", name, flags=re.I)
+    return name.strip(" -–—·•")
+
+
 GENERIC_GROUP_LABELS = {
     "lihat grup", "view group", "grup", "groups", "gabung", "join",
     "anggota", "members", "publik", "public", "privat", "private",
@@ -311,6 +330,7 @@ def extract_group_entries(html):
             continue
         text = re.sub(r"<[^>]+>", " ", inner)
         name = " ".join(html_module.unescape(text).split())
+        name = clean_discovered_name(name)
         if name.lower() in GENERIC_GROUP_LABELS or len(name) < 3:
             name = ""
         url = f"https://www.facebook.com/groups/{slug}/"
@@ -333,10 +353,30 @@ def extract_group_entries(html):
 
 def merge_groups_text(existing_text, account, entries, accounts):
     """Gabungkan grup hasil penemuan ({name,url} atau link) ke teks per akun."""
-    try:
-        sections = parse_named_groups_by_account(existing_text, accounts)
-    except ValueError:
-        sections = {name: [] for name in accounts}
+    # Parse longgar: bagian akun lain boleh masih kosong saat penemuan
+    # berjalan berurutan. Parser ketat untuk posting menolak bagian kosong,
+    # dan memakainya di sini menghapus grup akun yang sudah ditemukan.
+    sections = {name: [] for name in accounts}
+    current = None
+    for raw_line in str(existing_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        header = re.match(r"^\[\s*([^\]]+)\]\s*$", line)
+        if header:
+            try:
+                name = safe_session_filename(header.group(1).strip())
+            except ValueError:
+                current = None
+                continue
+            current = name if name in sections else None
+            continue
+        entry = parse_group_line(line)
+        if parse_group_target(entry["url"]):
+            sections[current or account].append(entry)
+    for section_entries in sections.values():
+        for section_entry in section_entries:
+            section_entry["name"] = clean_discovered_name(section_entry.get("name"))
     current = sections.setdefault(account, [])
     by_key = {}
     for entry in current:
@@ -346,7 +386,8 @@ def merge_groups_text(existing_text, account, entries, accounts):
     added = 0
     for item in entries:
         if isinstance(item, dict):
-            name, url = str(item.get("name") or "").strip(), item.get("url") or ""
+            name = clean_discovered_name(item.get("name"))
+            url = item.get("url") or ""
         else:
             name, url = "", item
         target = parse_group_target(url)
@@ -358,7 +399,9 @@ def merge_groups_text(existing_text, account, entries, accounts):
             current.append(entry)
             by_key[target["username"]] = entry
             added += 1
-        elif name and not existing.get("name"):
+        elif name:
+            # Nama bersih menggantikan label lama yang masih mengandung
+            # keterangan "Terakhir aktif ...".
             existing["name"] = name
     return format_groups_text(sections, accounts), added
 
