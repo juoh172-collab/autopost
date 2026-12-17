@@ -10,6 +10,24 @@ Data (cookie, daftar grup, pengaturan) disimpan di folder `~/AutoPostFB`. Jangan
 
 Catatan versi Playwright: versi dipin di `requirements.txt` (1.56.0) karena Playwright yang lebih baru membutuhkan macOS 14+ dan gagal di macOS lama dengan error `dyld: Symbol not found: __libcpp_verbose_abort`. Jangan memasang Playwright versi terbaru secara manual di macOS lama.
 
+## Banyak akun (sesi login)
+1. Buat sesi satu per satu: isi nama file `akun1.json`, klik **Buat Sesi Login**, login akun pertama. Ulangi dengan nama `akun2.json` untuk akun kedua, `akun3.json` untuk akun ketiga, dan seterusnya.
+2. Saat mau posting dengan semua akun sekaligus, isi kolom nama file sesi dengan daftar dipisah koma, misalnya `akun1.json, akun2.json, akun3.json`, lalu klik **Mulai**.
+3. Aplikasi menjalankan akun satu per satu secara berurutan: akun pertama posting ke grupnya, lalu akun kedua ke grupnya, lalu akun ketiga. Setiap akun harus sudah menjadi anggota grup tujuannya.
+4. Bila tiap akun mengikuti grup yang berbeda, beri judul nama file sesi di daftar grup:
+
+   ```text
+   [akun1.json]
+   https://www.facebook.com/groups/111/
+   https://www.facebook.com/share/g/AAA/
+   [akun2.json]
+   https://www.facebook.com/groups/222/
+   [akun3.json]
+   https://www.facebook.com/groups/333/
+   ```
+
+   Tanpa judul, daftar grup yang sama dipakai semua akun.
+
 ## Membuat AutoPostFB.app
 Jalankan `./build_mac.sh` di Mac. Hasilnya di `dist/AutoPostFB.app`.
 

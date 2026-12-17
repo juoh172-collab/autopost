@@ -26,6 +26,53 @@ class SafeSessionFilenameTest(unittest.TestCase):
                 bot.safe_session_filename(name)
 
 
+class ParseSessionFilenamesTest(unittest.TestCase):
+    def test_multiple_accounts(self):
+        self.assertEqual(
+            bot.parse_session_filenames("akun1.json, akun2, akun3.json"),
+            ["akun1.json", "akun2.json", "akun3.json"])
+        self.assertEqual(
+            bot.parse_session_filenames("akun1.json\nakun2.json;akun1.json"),
+            ["akun1.json", "akun2.json"])
+
+    def test_rejects_empty_and_paths(self):
+        for text in ("", "  ", "../akun1.json, akun2.json"):
+            with self.assertRaises(ValueError, msg=text):
+                bot.parse_session_filenames(text)
+
+
+class ParseGroupsByAccountTest(unittest.TestCase):
+    ACCOUNTS = ["akun1.json", "akun2.json", "akun3.json"]
+
+    def test_sections_per_account(self):
+        text = """[akun1.json]
+https://www.facebook.com/groups/111/
+https://www.facebook.com/share/g/AAA/
+[akun2]
+https://www.facebook.com/groups/222/
+[akun3.json]
+https://www.facebook.com/groups/333/
+"""
+        result = bot.parse_groups_by_account(text, self.ACCOUNTS)
+        self.assertEqual(len(result["akun1.json"]), 2)
+        self.assertEqual(result["akun2.json"], ["https://www.facebook.com/groups/222/"])
+        self.assertEqual(result["akun3.json"], ["https://www.facebook.com/groups/333/"])
+
+    def test_no_sections_shared_by_all(self):
+        result = bot.parse_groups_by_account(
+            "https://www.facebook.com/groups/111/", self.ACCOUNTS)
+        self.assertTrue(all(len(v) == 1 for v in result.values()))
+
+    def test_rejects_missing_unknown_and_stray(self):
+        with self.assertRaises(ValueError):
+            bot.parse_groups_by_account("[akun1.json]\nhttps://x/groups/1/", self.ACCOUNTS)
+        with self.assertRaises(ValueError):
+            bot.parse_groups_by_account("[akun9.json]\nhttps://x/groups/1/", self.ACCOUNTS)
+        with self.assertRaises(ValueError):
+            bot.parse_groups_by_account(
+                "https://x/groups/1/\n[akun1.json]\nhttps://x/groups/2/", self.ACCOUNTS)
+
+
 class ValidateDelaysTest(unittest.TestCase):
     def test_valid(self):
         self.assertIsNone(bot.validate_delays(10, 25, 120))
