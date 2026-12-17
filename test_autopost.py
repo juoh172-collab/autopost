@@ -26,6 +26,21 @@ class SafeSessionFilenameTest(unittest.TestCase):
                 bot.safe_session_filename(name)
 
 
+class ParseSessionFilenamesTest(unittest.TestCase):
+    def test_multiple_accounts(self):
+        self.assertEqual(
+            bot.parse_session_filenames("akun1.json, akun2, akun3.json"),
+            ["akun1.json", "akun2.json", "akun3.json"])
+        self.assertEqual(
+            bot.parse_session_filenames("akun1.json\nakun2.json;akun1.json"),
+            ["akun1.json", "akun2.json"])
+
+    def test_rejects_empty_and_paths(self):
+        for text in ("", "  ", "../akun1.json, akun2.json"):
+            with self.assertRaises(ValueError, msg=text):
+                bot.parse_session_filenames(text)
+
+
 class ValidateDelaysTest(unittest.TestCase):
     def test_valid(self):
         self.assertIsNone(bot.validate_delays(10, 25, 120))

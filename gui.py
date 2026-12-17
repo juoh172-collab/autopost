@@ -47,9 +47,9 @@ class App:
         # Akun
         r = ttk.LabelFrame(frm, text="Akun")
         r.pack(fill="x", **pad)
-        ttk.Label(r, text="Nama file sesi:").pack(side="left", **pad)
+        ttk.Label(r, text="Nama file sesi (pisahkan dengan koma untuk banyak akun):").pack(side="left", **pad)
         self.account = tk.StringVar(value="akun1.json")
-        ttk.Entry(r, textvariable=self.account, width=20).pack(side="left", **pad)
+        ttk.Entry(r, textvariable=self.account, width=38).pack(side="left", **pad)
         ttk.Button(r, text="Buat Sesi Login", command=self.create_session).pack(side="left", **pad)
 
         # Teks postingan
@@ -185,10 +185,18 @@ class App:
         if self.thread and self.thread.is_alive():
             return
         try:
-            name = bot.safe_session_filename(self.account.get().strip() or "akun1.json")
+            names = bot.parse_session_filenames(self.account.get().strip() or "akun1.json")
         except ValueError as e:
             messagebox.showwarning("Nama file sesi", str(e))
             return
+        if len(names) > 1:
+            messagebox.showwarning(
+                "Nama file sesi",
+                "Buat sesi login satu per satu: isi satu nama file saja "
+                "(mis. akun2.json), klik 'Buat Sesi Login', lalu ulangi "
+                "untuk akun berikutnya.")
+            return
+        name = names[0]
         self.account.set(name)
         bot.STOP.clear()
         done = threading.Event()
@@ -234,13 +242,17 @@ class App:
             messagebox.showwarning("Kosong", "Daftar grup belum diisi.")
             return
         try:
-            account = bot.safe_session_filename(self.account.get().strip())
+            accounts = bot.parse_session_filenames(self.account.get().strip())
         except ValueError as e:
             messagebox.showwarning("Nama file sesi", str(e))
             return
-        self.account.set(account)
-        if not os.path.exists(os.path.join(DATA_DIR, account)):
-            messagebox.showwarning("Belum login", f"File sesi {account} belum ada. Klik 'Buat Sesi Login' dulu.")
+        self.account.set(", ".join(accounts))
+        missing = [a for a in accounts if not os.path.exists(os.path.join(DATA_DIR, a))]
+        if missing:
+            messagebox.showwarning(
+                "Belum login",
+                "File sesi belum ada: " + ", ".join(missing) +
+                ". Buat sesi login satu per satu untuk tiap akun dulu.")
             return
         error = bot.validate_delays(self.dmin.get(), self.dmax.get(), self.batch.get())
         if error:
@@ -259,7 +271,7 @@ class App:
         bot.POST_CONTENT = post
         bot.COMMENT_CONTENT = comment
         bot.AUTO_COMMENT_OWN_POST = bool(comment)
-        bot.ACCOUNTS_LIST = [account]
+        bot.ACCOUNTS_LIST = accounts
         bot.IMAGE_FILENAMES = list(self.images)
         bot.PER_POST_DELAY_RANGE = (dmin, dmax)
         bot.LOOP_POSTING = self.loop.get()

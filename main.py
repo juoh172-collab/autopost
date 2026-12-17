@@ -34,6 +34,26 @@ def safe_session_filename(name):
     return name
 
 
+def parse_session_filenames(text):
+    """Parse daftar nama file sesi yang dipisah koma/titik koma/baris baru.
+
+    Contoh: "akun1.json, akun2.json, akun3.json" -> tiga nama file.
+    Duplikat dibuang, urutan dipertahankan.
+    """
+    names, seen = [], set()
+    for part in re.split(r"[,;\n]+", str(text or "")):
+        part = part.strip()
+        if not part:
+            continue
+        name = safe_session_filename(part)
+        if name not in seen:
+            seen.add(name)
+            names.append(name)
+    if not names:
+        raise ValueError("Nama file sesi kosong.")
+    return names
+
+
 def validate_delays(dmin, dmax, batch):
     """Kembalikan pesan error bila jeda tidak aman, atau None bila valid."""
     try:
