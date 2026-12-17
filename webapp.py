@@ -407,6 +407,24 @@ def api_run():
                    groups={k: len(v) for k, v in job["groups_by_account"].items()}), 202
 
 
+@app.post("/api/discover")
+def api_discover():
+    if not _api_authorized():
+        return jsonify(error="API key tidak valid."), 401
+    data = request.get_json(silent=True) or {}
+    try:
+        account = bot.safe_session_filename(data.get("account") or "")
+        mode = data.get("mode") or "joined"
+        if mode not in ("joined", "search"):
+            raise ValueError("mode harus 'joined' atau 'search'.")
+        limit = max(1, min(int(data.get("limit", 100)), 200))
+        urls = bot.discover_groups(account, mode=mode,
+                                   keyword=data.get("keyword", ""), limit=limit)
+    except (ValueError, TypeError) as e:
+        return jsonify(error=str(e)), 400
+    return jsonify(ok=True, account=account, mode=mode, groups=urls)
+
+
 @app.post("/api/stop")
 def api_stop():
     if not _api_authorized():

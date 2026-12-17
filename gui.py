@@ -80,6 +80,17 @@ class App:
         self.groups_text = scrolledtext.ScrolledText(r, height=5, wrap="none")
         self.groups_text.pack(fill="both", padx=6, pady=6)
 
+        # Temukan grup
+        r = ttk.LabelFrame(frm, text="Temukan grup otomatis")
+        r.pack(fill="x", **pad)
+        ttk.Button(r, text="Ambil grup yang diikuti tiap akun",
+                   command=lambda: self.discover("joined")).pack(side="left", **pad)
+        ttk.Label(r, text="Kata kunci:").pack(side="left", **pad)
+        self.group_keyword = tk.StringVar()
+        ttk.Entry(r, textvariable=self.group_keyword, width=22).pack(side="left")
+        ttk.Button(r, text="Cari grup",
+                   command=lambda: self.discover("search")).pack(side="left", **pad)
+
         # Jeda
         r = ttk.LabelFrame(frm, text="Jeda")
         r.pack(fill="x", **pad)
@@ -237,6 +248,52 @@ class App:
 
         self.set_running(True)
         self.stop_btn.configure(state="disabled")
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+
+    def discover(self, mode):
+        if self.thread and self.thread.is_alive():
+            messagebox.showwarning("Sedang berjalan", "Tunggu proses saat ini selesai.")
+            return
+        try:
+            accounts = bot.parse_session_filenames(self.account.get().strip())
+        except ValueError as e:
+            messagebox.showwarning("Nama file sesi", str(e))
+            return
+        missing = [a for a in accounts if not os.path.exists(os.path.join(DATA_DIR, a))]
+        if missing:
+            messagebox.showwarning("Belum login", "File sesi belum ada: " + ", ".join(missing))
+            return
+        keyword = self.group_keyword.get().strip()
+        if mode == "search" and not keyword:
+            messagebox.showwarning("Kata kunci", "Isi kata kunci pencarian grup dulu.")
+            return
+        existing = self.groups_text.get("1.0", "end")
+
+        def work():
+            text = existing
+            try:
+                targets = accounts if mode == "joined" else accounts[:1]
+                for account in targets:
+                    urls = bot.discover_groups(account, mode=mode, keyword=keyword)
+                    text, added = bot.merge_groups_text(text, account, urls, accounts)
+                    print(f"[+] {account}: ditemukan {len(urls)} grup, {added} baru ditambahkan ke daftar.")
+                    for url in urls:
+                        print(f"    {url}")
+                if mode == "search":
+                    print("[!] Hasil pencarian adalah kandidat. Gabung grupnya manual dulu; "
+                          "aplikasi tidak mengklik Gabung dan grup yang belum diikuti akan dilewati saat posting.")
+                def apply_text():
+                    self.groups_text.delete("1.0", "end")
+                    self.groups_text.insert("1.0", text)
+                    self.save_settings()
+                self.root.after(0, apply_text)
+            except Exception as e:
+                print(f"[-] Gagal menemukan grup: {e}")
+            finally:
+                self.root.after(0, lambda: self.set_running(False))
+
+        self.set_running(True)
         self.thread = threading.Thread(target=work, daemon=True)
         self.thread.start()
 
