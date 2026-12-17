@@ -46,9 +46,10 @@ __pycache__/
 
 # C extensions
 *.so
-# Mengabaikan file cookie/sesi akun
-akun*.json
-session*.json
+# Mengabaikan file cookie/sesi/pengaturan (cookie = kredensial login).
+# Semua .json diabaikan kecuali daftar grup contoh.
+*.json
+!groups.json
 
 # Mengabaikan folder profil browser
 facebook_profile_data/

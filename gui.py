@@ -158,20 +158,23 @@ class App:
         try:
             with open(SETTINGS_FILE, encoding="utf-8") as f:
                 d = json.load(f)
+            if not isinstance(d, dict):
+                return
         except Exception:
             return
         self.account.set(d.get("account", "akun1.json"))
         self.post_text.insert("1.0", d.get("post", ""))
         self.comment_text.insert("1.0", d.get("comment", ""))
         self.groups_text.insert("1.0", d.get("groups", ""))
-        for p in d.get("images", []):
-            if os.path.exists(p):
+        images = d.get("images", [])
+        for p in images if isinstance(images, list) else []:
+            if isinstance(p, str) and os.path.exists(p):
                 self.images.append(p)
                 self.img_list.insert("end", p)
-        self.dmin.set(d.get("dmin", "10"))
-        self.dmax.set(d.get("dmax", "25"))
-        self.batch.set(d.get("batch", "120"))
-        self.loop.set(d.get("loop", False))
+        self.dmin.set(str(d.get("dmin", "10")))
+        self.dmax.set(str(d.get("dmax", "25")))
+        self.batch.set(str(d.get("batch", "120")))
+        self.loop.set(d.get("loop") is True)
 
     def set_running(self, running):
         self.start_btn.configure(state="disabled" if running else "normal")
@@ -181,9 +184,11 @@ class App:
     def create_session(self):
         if self.thread and self.thread.is_alive():
             return
-        name = self.account.get().strip() or "akun1.json"
-        if not name.endswith(".json"):
-            name += ".json"
+        try:
+            name = bot.safe_session_filename(self.account.get().strip() or "akun1.json")
+        except ValueError as e:
+            messagebox.showwarning("Nama file sesi", str(e))
+            return
         self.account.set(name)
         bot.STOP.clear()
         done = threading.Event()
@@ -228,19 +233,21 @@ class App:
         if not raw_groups:
             messagebox.showwarning("Kosong", "Daftar grup belum diisi.")
             return
-        account = self.account.get().strip()
+        try:
+            account = bot.safe_session_filename(self.account.get().strip())
+        except ValueError as e:
+            messagebox.showwarning("Nama file sesi", str(e))
+            return
+        self.account.set(account)
         if not os.path.exists(os.path.join(DATA_DIR, account)):
             messagebox.showwarning("Belum login", f"File sesi {account} belum ada. Klik 'Buat Sesi Login' dulu.")
             return
-        try:
-            dmin, dmax = float(self.dmin.get()), float(self.dmax.get())
-            batch = float(self.batch.get())
-        except ValueError:
-            messagebox.showwarning("Jeda", "Nilai jeda harus berupa angka.")
+        error = bot.validate_delays(self.dmin.get(), self.dmax.get(), self.batch.get())
+        if error:
+            messagebox.showwarning("Jeda", error)
             return
-        if dmin < 5 or dmax < dmin:
-            messagebox.showwarning("Jeda", "Jeda minimal 5 detik dan batas atas harus >= batas bawah.")
-            return
+        dmin, dmax = float(self.dmin.get()), float(self.dmax.get())
+        batch = float(self.batch.get())
 
         self.save_settings()
         with open(os.path.join(DATA_DIR, "groups.json"), "w", encoding="utf-8") as f:

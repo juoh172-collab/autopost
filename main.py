@@ -4,6 +4,7 @@ import os
 import re
 from playwright.sync_api import sync_playwright
 from datetime import datetime
+import math
 import random
 import threading
 
@@ -12,9 +13,84 @@ STOP = threading.Event()   # diset oleh GUI untuk menghentikan bot
 
 def wait(seconds):
     """Tidur yang bisa diputus ketika tombol Berhenti ditekan."""
+    if not math.isfinite(seconds) or seconds <= 0:
+        return
     end = time.time() + seconds
     while time.time() < end and not STOP.is_set():
         time.sleep(min(0.5, max(0, end - time.time())))
+
+
+def safe_session_filename(name):
+    """Normalisasi nama file sesi: hanya nama file .json sederhana, tanpa path."""
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("Nama file sesi kosong.")
+    if os.path.basename(name) != name or name in (".", ".."):
+        raise ValueError("Nama file sesi tidak boleh mengandung path.")
+    if not name.endswith(".json"):
+        name += ".json"
+    if not re.fullmatch(r"[A-Za-z0-9._-]+\.json", name) or name.startswith("."):
+        raise ValueError("Nama file sesi hanya boleh berisi huruf, angka, titik, strip, dan underscore.")
+    return name
+
+
+def validate_delays(dmin, dmax, batch):
+    """Kembalikan pesan error bila jeda tidak aman, atau None bila valid."""
+    try:
+        values = [float(dmin), float(dmax), float(batch)]
+    except (TypeError, ValueError):
+        return "Nilai jeda harus berupa angka."
+    if not all(math.isfinite(v) for v in values):
+        return "Nilai jeda harus berupa angka berhingga."
+    dmin, dmax, batch = values
+    if dmin < 5 or dmax < dmin:
+        return "Jeda minimal 5 detik dan batas atas harus >= batas bawah."
+    if batch < 5:
+        return "Jeda putaran minimal 5 detik."
+    return None
+
+
+def extract_group_id(raw_url):
+    """Ambil ID/slug grup dari URL atau ID mentah; kembalikan '' bila tidak valid."""
+    if not isinstance(raw_url, str):
+        return ""
+    raw_url = raw_url.strip()
+    if not raw_url:
+        return ""
+    match = re.search(r"groups/([A-Za-z0-9._-]+)", raw_url)
+    if match:
+        return match.group(1)
+    if "facebook.com" in raw_url:
+        return ""
+    # ID/slug mentah: buang query/fragment dan slash di ujung.
+    candidate = raw_url.split("?")[0].split("#")[0].strip("/")
+    return candidate if re.fullmatch(r"[A-Za-z0-9._-]+", candidate) else ""
+
+
+def normalize_groups(groups):
+    """Validasi daftar grup, terima dict/str, dan buang duplikat."""
+    if not isinstance(groups, list):
+        raise ValueError("groups.json harus berisi list.")
+    normalized, seen = [], set()
+    for entry in groups:
+        if isinstance(entry, str):
+            raw = entry
+        elif isinstance(entry, dict):
+            raw = entry.get("username") or entry.get("url") or ""
+        else:
+            print(f"[-] Entri grup tidak valid, dilewati: {entry!r}")
+            continue
+        group_id = extract_group_id(raw)
+        if not group_id:
+            print(f"[-] Link grup tidak valid, dilewati: {raw!r}")
+            continue
+        if group_id in seen:
+            print(f"[-] Grup duplikat, dilewati: {group_id}")
+            continue
+        seen.add(group_id)
+        normalized.append({"url": f"https://web.facebook.com/groups/{group_id}/", "username": group_id})
+    return normalized
+
 
 # ================= KONFIGURASI =================
 CREATE_SESSION = False
@@ -44,16 +120,22 @@ class FacebookGroupSpam:
     def __init__(self) -> None:
         print("[*] Memulai Playwright...")
         self.playwright = sync_playwright().start()
-        self.browser = self.playwright.chromium.launch(
-            headless=False, 
-            channel='chrome', 
-            args=['--start-maximized', '--disable-notifications']
-        )
+        try:
+            self.browser = self.playwright.chromium.launch(
+                headless=False,
+                channel='chrome',
+                args=['--start-maximized', '--disable-notifications']
+            )
+        except Exception:
+            self.playwright.stop()
+            raise
 
     def close(self):
         print("[*] Menutup browser...")
-        self.browser.close()
-        self.playwright.stop()
+        try:
+            self.browser.close()
+        finally:
+            self.playwright.stop()
 
     def run(self):
         try:
@@ -69,113 +151,149 @@ class FacebookGroupSpam:
             no_viewport=True,
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
-        page = context.new_page()
-        page.goto("https://web.facebook.com")
-        
-        print("\n" + "="*50)
-        print("INSTRUKSI: Login manual -> Sampai masuk BERANDA.")
-        if filename is None:
-            filename = input("Masukkan nama file (cth: akun1.json): ")
-        if not filename.endswith(".json"): filename += ".json"
-        if wait_fn:
-            wait_fn()
-        else:
-            input("Tekan ENTER jika sudah login...")
-        
-        with open(filename, "w") as f:
-            json.dump(context.cookies(), f)
-        print(f"[+] Cookie disimpan: {filename}")
-        context.close()
+        try:
+            page = context.new_page()
+            page.goto("https://web.facebook.com", timeout=60000)
+
+            print("\n" + "="*50)
+            print("INSTRUKSI: Login manual -> Sampai masuk BERANDA.")
+            if filename is None:
+                filename = input("Masukkan nama file (cth: akun1.json): ")
+            filename = safe_session_filename(filename)
+            if wait_fn:
+                wait_fn()
+            else:
+                input("Tekan ENTER jika sudah login...")
+
+            cookies = context.cookies()
+            logged_in = any(c.get("name") == "c_user" and c.get("value") for c in cookies)
+            if not logged_in or page.locator("input[name='email']").count() > 0:
+                print("[-] Login belum terdeteksi; cookie TIDAK disimpan. Coba lagi setelah masuk Beranda.")
+                return False
+
+            # Tulis atomik dengan izin 0600: cookie setara kredensial login.
+            tmp_name = filename + ".tmp"
+            fd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump(cookies, f)
+                os.chmod(tmp_name, 0o600)
+                os.replace(tmp_name, filename)
+            except Exception:
+                try:
+                    os.remove(tmp_name)
+                except OSError:
+                    pass
+                raise
+            print(f"[+] Cookie disimpan: {filename}")
+            return True
+        finally:
+            context.close()
 
     def run_batch_posting(self):
+        error = validate_delays(PER_POST_DELAY_RANGE[0], PER_POST_DELAY_RANGE[1], BATCH_DELAY_SECONDS)
+        if error:
+            print(f"[-] Konfigurasi jeda tidak valid: {error}")
+            return
         if not os.path.exists(GROUPS_FILE):
             print("[-] File groups.json tidak ditemukan!")
             return
 
-        with open(GROUPS_FILE, 'r') as f:
-            groups = json.load(f)
+        try:
+            with open(GROUPS_FILE, 'r', encoding='utf-8') as f:
+                groups = normalize_groups(json.load(f))
+        except Exception as e:
+            print(f"[-] groups.json tidak valid: {e}")
+            return
+        if not groups:
+            print("[-] Daftar grup kosong; tidak ada yang dikerjakan.")
+            return
 
-        # Cek Foto
+        # Cek Foto: beri peringatan, jangan diam-diam posting tanpa foto.
         valid_image_paths = []
         script_dir = os.path.dirname(os.path.abspath(__file__))
-        if IMAGE_FILENAMES:
-            for img in IMAGE_FILENAMES:
-                full_path = os.path.join(script_dir, img)
-                if os.path.exists(full_path):
-                    valid_image_paths.append(full_path)
+        for img in IMAGE_FILENAMES or []:
+            full_path = os.path.join(script_dir, img)
+            if os.path.exists(full_path):
+                valid_image_paths.append(full_path)
+            else:
+                print(f"[-] Foto tidak ditemukan, dilewati: {img}")
+        if IMAGE_FILENAMES and not valid_image_paths:
+            print("[-] Semua foto tidak ditemukan; posting dibatalkan agar tidak terkirim tanpa foto.")
+            return
 
-        # Looping batch: ulang terus jika LOOP_POSTING True
+        dead_accounts = set()
         try:
             while not STOP.is_set():
+                any_account_ran = False
                 for account_file in ACCOUNTS_LIST:
                     if STOP.is_set():
                         break
+                    if account_file in dead_accounts:
+                        continue
                     print(f"\n🚀 AKUN: {account_file}")
                     if not os.path.exists(account_file):
                         print(f"[-] File cookie tidak ditemukan: {account_file}")
+                        dead_accounts.add(account_file)
                         continue
 
                     context = self.browser.new_context(
                         no_viewport=True,
                         user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                     )
-
                     try:
-                        with open(account_file, "r") as f:
+                        with open(account_file, "r", encoding='utf-8') as f:
                             context.add_cookies(json.load(f))
-
                         page = context.new_page()
-
                         try:
                             page.goto("https://web.facebook.com", timeout=60000)
                             wait(5)
-                        except:
+                        except Exception:
                             print("[-] Gagal memuat beranda. Skip akun.")
-                            context.close()
                             continue
 
-                        # Auto-add groups dari akun ini bila diaktifkan
+                        if page.locator("input[name='email']").count() > 0:
+                            print("❌ COOKIE MATI. Harap login ulang. Akun ini tidak dicoba lagi.")
+                            dead_accounts.add(account_file)
+                            continue
+
                         if AUTO_ADD_GROUPS:
                             try:
                                 added = self.add_groups_from_account(page, groups)
                                 if added:
-                                    with open(GROUPS_FILE, 'w') as gf:
+                                    groups[:] = normalize_groups(groups)
+                                    with open(GROUPS_FILE, 'w', encoding='utf-8') as gf:
                                         json.dump(groups, gf, indent=2)
                                     print(f"[+] Ditambahkan {added} grup ke {GROUPS_FILE}")
                             except Exception as e:
                                 print(f"[-] Gagal auto-add grup: {e}")
 
-                        if page.locator("input[name='email']").count() > 0:
-                            print("❌ COOKIE MATI. Harap login ulang.")
-                            context.close()
-                            break
-
+                        any_account_ran = True
                         self.post_to_groups(page, groups, valid_image_paths)
-
                     except Exception as e:
                         print(f"[-] Error Akun Fatal: {e}")
                     finally:
                         try:
                             context.close()
-                        except:
+                        except Exception:
                             pass
 
-                    # jika tidak ingin loop terus, hentikan setelah 1 kali
-                    if not LOOP_POSTING:
-                        print('[*] Selesai satu kali run (LOOP_POSTING=False).')
-                        return
+                    if STOP.is_set():
+                        break
+                    # Jeda antar akun hanya bila masih ada akun berikutnya.
+                    remaining = [a for a in ACCOUNTS_LIST if a not in dead_accounts]
+                    if account_file != (remaining[-1] if remaining else None):
+                        wait_short = random.uniform(5, 12)
+                        print(f"[*] Menunggu {wait_short:.1f}s sebelum akun berikutnya...")
+                        wait(wait_short)
 
-                    # antar akun jeda singkat agar tidak langsung melompat
-                    wait_short = random.uniform(5, 12)
-                    print(f"[*] Menunggu {wait_short:.1f}s sebelum akun berikutnya...")
-                    wait(wait_short)
-
-                # selesai untuk semua akun dalam satu putaran
-                if LOOP_POSTING:
-                    print(f"[*] Selesai semua akun. Menunggu {BATCH_DELAY_SECONDS}s sebelum putaran berikutnya...")
-                    wait(BATCH_DELAY_SECONDS)
-                else:
+                if STOP.is_set() or not LOOP_POSTING:
                     break
+                if not any_account_ran and len(dead_accounts) >= len(ACCOUNTS_LIST):
+                    print("[-] Tidak ada akun yang bisa dijalankan; loop dihentikan.")
+                    break
+                print(f"[*] Selesai semua akun. Menunggu {BATCH_DELAY_SECONDS}s sebelum putaran berikutnya...")
+                wait(BATCH_DELAY_SECONDS)
         except KeyboardInterrupt:
             print('\n[!] Dihentikan oleh pengguna (KeyboardInterrupt).')
             return
@@ -185,17 +303,8 @@ class FacebookGroupSpam:
             if STOP.is_set():
                 print("[!] Dihentikan.")
                 return
-            raw_url = group.get('username', group.get('url', ''))
-
-            # AMBIL ID SAJA (TANPA /DISCUSSION)
-            group_id = ""
-            match = re.search(r'groups\/([A-Za-z0-9\._-]+)', raw_url)
-
-            if match:
-                group_id = match.group(1)
-            elif "facebook.com" not in raw_url:
-                group_id = raw_url
-
+            raw_url = group.get('username') or group.get('url') or '' if isinstance(group, dict) else group
+            group_id = extract_group_id(raw_url)
             if not group_id:
                 print(f"[-] Link tidak valid: {raw_url}")
                 continue
@@ -220,9 +329,9 @@ class FacebookGroupSpam:
                     page.keyboard.press("p")
                     wait(3)
                     if page.locator("div[role='dialog']").count() > 0:
-                        box_found = False
+                        box_found = True
                         print("\t[+] Kotak tulis terbuka (Shortcut P)")
-                except:
+                except Exception:
                     pass
 
                 # JURUS 2: Manual Search
@@ -240,7 +349,7 @@ class FacebookGroupSpam:
                                 page.locator(sel).first.click()
                                 box_found = True
                                 break
-                        except:
+                        except Exception:
                             continue
 
                 if not box_found:
@@ -252,7 +361,7 @@ class FacebookGroupSpam:
                 try:
                     page.locator("div[role='dialog'] div[contenteditable='true']").first.click()
                     page.keyboard.type(POST_CONTENT)
-                except:
+                except Exception:
                     page.keyboard.type(POST_CONTENT)
 
                 # ==================================================
@@ -281,7 +390,7 @@ class FacebookGroupSpam:
                                 print("\t[+] Upload via Klik Ikon Sukses.")
                                 wait(15)
                                 break
-                        except:
+                        except Exception:
                             continue
 
                     # CARA 2: INJECT INPUT (Fallback)
@@ -292,8 +401,11 @@ class FacebookGroupSpam:
                             upload_success = True
                             print("\t[+] Upload via Inject Sukses.")
                             wait(15)
-                        except:
+                        except Exception:
                             print("\t[-] Gagal total upload foto.")
+                    if not upload_success:
+                        print("\t[-] Posting dibatalkan agar tidak terkirim tanpa foto.")
+                        continue
                 # ==================================================
 
                 # KIRIM
@@ -309,21 +421,27 @@ class FacebookGroupSpam:
 
                 for btn in post_buttons:
                     try:
-                        if page.locator(btn).first.is_visible():
-                            page.locator(btn).first.click()
+                        button = page.locator(btn).first
+                        if button.is_visible() and button.get_attribute("aria-disabled") != "true":
+                            button.click()
                             clicked = True
-                            print("\t[+] Terkirim.")
                             break
-                    except:
+                    except Exception:
                         continue
 
-                if not clicked:
-                    try:
-                        page.locator("div[role='dialog'] div[role='button'][tabindex='0']").last.click()
-                        clicked = True
-                        print("\t[+] Terkirim (Paksa).")
-                    except:
-                        print("\t[-] Gagal klik kirim.")
+                if clicked:
+                    # Verifikasi: dialog composer harus tertutup setelah klik.
+                    for _ in range(30):
+                        if page.locator("div[role='dialog']").count() == 0:
+                            break
+                        wait(0.5)
+                    if page.locator("div[role='dialog']").count() > 0:
+                        clicked = False
+                        print("\t[-] Dialog masih terbuka; posting belum terkonfirmasi terkirim.")
+                    else:
+                        print("\t[+] Terkirim (dialog tertutup).")
+                else:
+                    print("\t[-] Tombol Posting tidak ditemukan; posting dibatalkan.")
 
                 if clicked and AUTO_COMMENT_OWN_POST and COMMENT_CONTENT.strip():
                     wait(10)
@@ -338,6 +456,17 @@ class FacebookGroupSpam:
             except Exception as e:
                 print(f"\t[-] Error pada grup ini: {e}")
                 continue
+
+    @staticmethod
+    def _type_comment(page):
+        lines = COMMENT_CONTENT.splitlines() or [COMMENT_CONTENT]
+        for i, line in enumerate(lines):
+            if i:
+                page.keyboard.press("Shift+Enter")
+            if line:
+                page.keyboard.type(line)
+        wait(1)
+        page.keyboard.press("Enter")
 
     def comment_on_own_post(self, page, group_url):
         """Cari postingan yang baru dikirim (berdasarkan baris pertama teks) lalu beri 1 komentar."""
@@ -363,9 +492,7 @@ class FacebookGroupSpam:
                 box = article.locator(sel).first
                 if box.count() > 0:
                     box.click()
-                    page.keyboard.type(COMMENT_CONTENT)
-                    wait(1)
-                    page.keyboard.press("Enter")
+                    self._type_comment(page)
                     print("\t[+] Komentar penjelasan terkirim.")
                     wait(3)
                     return
@@ -378,12 +505,10 @@ class FacebookGroupSpam:
                     wait(2)
                     break
             for sel in box_selectors:
-                box = page.locator(sel).first
+                box = article.locator(sel).first
                 if box.count() > 0:
                     box.click()
-                    page.keyboard.type(COMMENT_CONTENT)
-                    wait(1)
-                    page.keyboard.press("Enter")
+                    self._type_comment(page)
                     print("\t[+] Komentar penjelasan terkirim.")
                     wait(3)
                     return
@@ -397,7 +522,7 @@ class FacebookGroupSpam:
         try:
             page.goto("https://web.facebook.com/groups", timeout=60000)
             wait(5)
-        except:
+        except Exception:
             # lanjutkan walau gagal goto
             wait(2)
 
@@ -411,7 +536,7 @@ class FacebookGroupSpam:
             pass
 
         # dedup dan bandingkan dengan yang sudah ada
-        existing = {str(g.get('username', '')) for g in groups_list}
+        existing = {extract_group_id(g.get('username') or g.get('url') or '') for g in groups_list if isinstance(g, dict)}
         added = 0
         for gid in found:
             if gid and gid not in existing:
