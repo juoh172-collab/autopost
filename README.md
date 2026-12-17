@@ -43,6 +43,13 @@ Di GUI ada bagian **Temukan grup otomatis**:
   **tidak** mengklik Gabung: gabung grupnya manual dulu (banyak grup punya
   pertanyaan/aturan), dan grup yang belum diikuti akan dilewati saat posting.
 
+Hasil penemuan tampil sebagai **nama grup** di daftar, terurut A-Z, dalam
+format `Nama Grup | link` (link tetap disimpan di baris yang sama karena
+posting membutuhkannya). Tinggal hapus baris grup yang tidak mau dipostingi.
+Untuk link yang ditempel manual, klik **Ubah link jadi nama grup**: aplikasi
+mengunjungi tiap grup memakai sesi akunnya dan mengganti tampilannya menjadi
+nama grup.
+
 Di VPS, API yang sama tersedia di `POST /api/discover` dengan body
 `{"account": "akun1.json", "mode": "joined"}` atau
 `{"account": "akun1.json", "mode": "search", "keyword": "jual beli motor"}`.

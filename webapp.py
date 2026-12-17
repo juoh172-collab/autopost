@@ -418,11 +418,11 @@ def api_discover():
         if mode not in ("joined", "search"):
             raise ValueError("mode harus 'joined' atau 'search'.")
         limit = max(1, min(int(data.get("limit", 100)), 200))
-        urls = bot.discover_groups(account, mode=mode,
+        entries = bot.discover_groups(account, mode=mode,
                                    keyword=data.get("keyword", ""), limit=limit)
     except (ValueError, TypeError) as e:
         return jsonify(error=str(e)), 400
-    return jsonify(ok=True, account=account, mode=mode, groups=urls)
+    return jsonify(ok=True, account=account, mode=mode, groups=entries)
 
 
 @app.post("/api/stop")

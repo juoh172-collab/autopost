@@ -110,6 +110,42 @@ class DiscoverGroupsTest(unittest.TestCase):
         self.assertIn("groups/222", text)
 
 
+class GroupNameTest(unittest.TestCase):
+    def test_named_line_roundtrip_and_posting_url(self):
+        text = ("[akun1.json]\nJual Beli Motor Jakarta | https://www.facebook.com/groups/111/\n"
+                "[akun2.json]\nhttps://www.facebook.com/groups/222/\n")
+        parsed = bot.parse_groups_by_account(text, ["akun1.json", "akun2.json"])
+        self.assertEqual(parsed["akun1.json"], ["https://www.facebook.com/groups/111/"])
+        named = bot.parse_named_groups_by_account(text, ["akun1.json", "akun2.json"])
+        self.assertEqual(named["akun1.json"][0]["name"], "Jual Beli Motor Jakarta")
+
+    def test_extract_entries_with_names(self):
+        html = """
+        <a href="/groups/123456/"><span>Jual Beli &amp; Tukar Tambah</span></a>
+        <a href="/groups/123456/">Lihat grup</a>
+        <a href="/groups/motorbekas/">Motor Bekas Bandung</a>
+        """
+        entries = bot.extract_group_entries(html)
+        self.assertEqual(entries[0]["name"], "Jual Beli & Tukar Tambah")
+        self.assertEqual(entries[1]["name"], "Motor Bekas Bandung")
+
+    def test_merge_fills_name_and_sorts(self):
+        text, added = bot.merge_groups_text(
+            "[akun1.json]\nhttps://www.facebook.com/groups/111/\n",
+            "akun1.json",
+            [{"name": "Zebra Grup", "url": "https://www.facebook.com/groups/111/"},
+             {"name": "Alpha Grup", "url": "https://www.facebook.com/groups/222/"}],
+            ["akun1.json"])
+        self.assertEqual(added, 1)
+        self.assertLess(text.index("Alpha Grup"), text.index("Zebra Grup"))
+        self.assertIn("Zebra Grup | https://www.facebook.com/groups/111/", text)
+
+    def test_clean_group_name(self):
+        self.assertEqual(bot.clean_group_name("Jual Beli Motor | Facebook"),
+                         "Jual Beli Motor")
+        self.assertEqual(bot.clean_group_name("Facebook"), "")
+
+
 class FacebookBasesTest(unittest.TestCase):
     def test_default_www_then_web(self):
         old = os.environ.pop("AUTOPOST_FACEBOOK_BASE", None)
@@ -130,6 +166,89 @@ class FacebookBasesTest(unittest.TestCase):
                 del os.environ["AUTOPOST_FACEBOOK_BASE"]
             else:
                 os.environ["AUTOPOST_FACEBOOK_BASE"] = old
+
+    def test_group_url_falls_back_to_web_host(self):
+        # Halaman grup (posting/komentar) harus ikut cadangan subdomain,
+        # bukan hanya login dan penemuan grup.
+        class FakePage:
+            def __init__(self):
+                self.tried = []
+
+            def goto(self, url, timeout=None, wait_until=None):
+                self.tried.append(url)
+                if url.startswith("https://www.facebook.com"):
+                    raise Exception("net::ERR_CONNECTION_CLOSED")
+
+        old_env = os.environ.pop("AUTOPOST_FACEBOOK_BASE", None)
+        old_wait = bot.wait
+        bot.wait = lambda seconds: None
+        try:
+            page = FakePage()
+            instance = object.__new__(bot.FacebookGroupSpam)
+            opened = instance.goto_facebook_url(
+                page, "https://www.facebook.com/groups/123456/?ref=share")
+            self.assertEqual(
+                opened, "https://web.facebook.com/groups/123456/?ref=share")
+            self.assertEqual(page.tried[-1], opened)
+        finally:
+            bot.wait = old_wait
+            if old_env is not None:
+                os.environ["AUTOPOST_FACEBOOK_BASE"] = old_env
+
+    def test_create_session_opens_facebook_via_self(self):
+        # Regresi: create_new_session sempat memanggil bot.goto_facebook
+        # padahal nama bot tidak ada di main.py, jadi Buat Sesi Login
+        # langsung NameError sebelum halaman login terbuka.
+        import tempfile
+
+        class FakeLocator:
+            def count(self):
+                return 0
+
+        class FakePage:
+            def __init__(self):
+                self.opened = []
+
+            def goto(self, url, timeout=None, wait_until=None):
+                self.opened.append(url)
+
+            def locator(self, selector):
+                return FakeLocator()
+
+        class FakeContext:
+            def __init__(self, page):
+                self.page = page
+
+            def new_page(self):
+                return self.page
+
+            def cookies(self):
+                return [{"name": "c_user", "value": "123"}]
+
+            def close(self):
+                pass
+
+        class FakeBrowser:
+            def __init__(self, context):
+                self.context = context
+
+            def new_context(self, **kwargs):
+                return self.context
+
+        page = FakePage()
+        instance = object.__new__(bot.FacebookGroupSpam)
+        instance.browser = FakeBrowser(FakeContext(page))
+        old_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                ok = instance.create_new_session(
+                    "akun-test.json", wait_fn=lambda: None)
+                self.assertTrue(ok)
+                self.assertTrue(os.path.exists("akun-test.json"))
+            finally:
+                os.chdir(old_cwd)
+        self.assertEqual(page.opened, ["https://www.facebook.com/"])
 
 
 class ValidateDelaysTest(unittest.TestCase):

@@ -54,7 +54,49 @@ def parse_session_filenames(text):
     return names
 
 
-def parse_groups_by_account(text, accounts):
+def parse_group_line(line):
+    """Parse satu baris daftar grup menjadi {name, url}.
+
+    Menerima link polos maupun format berlabel "Nama Grup | <link>".
+    Nama hanya label tampilan agar mudah memilah; posting memakai link-nya.
+    """
+    line = str(line or "").strip()
+    if "|" in line:
+        name, _, rest = line.rpartition("|")
+        if parse_group_target(rest.strip()):
+            return {"name": name.strip(), "url": rest.strip()}
+    return {"name": "", "url": line}
+
+
+def format_group_line(entry):
+    """Satu baris daftar grup: 'Nama Grup | link' atau link polos."""
+    if isinstance(entry, dict):
+        name = str(entry.get("name") or "").strip().replace("|", "-")
+        url = str(entry.get("url") or "").strip()
+    else:
+        name, url = "", str(entry or "").strip()
+    return f"{name} | {url}" if name and url else url
+
+
+def parse_named_groups_by_account(text, accounts):
+    """Seperti parse_groups_by_account, tetapi tiap grup {name, url}."""
+    raw = _parse_group_sections(text, accounts)
+    return {account: [parse_group_line(line) for line in lines]
+            for account, lines in raw.items()}
+
+
+def format_groups_text(sections, accounts):
+    """Tulis daftar grup per akun, terurut nama grup agar mudah dipilah."""
+    lines = []
+    for account in accounts:
+        lines.append(f"[{account}]")
+        entries = sorted(sections.get(account, []),
+                         key=lambda e: (format_group_line(e).lower()))
+        lines.extend(format_group_line(e) for e in entries)
+    return "\n".join(lines) + "\n"
+
+
+def _parse_group_sections(text, accounts):
     """Parse daftar grup per akun dari teks GUI.
 
     Format per akun memakai judul dalam kurung siku:
@@ -101,6 +143,13 @@ def parse_groups_by_account(text, accounts):
     if empty:
         raise ValueError("Daftar grup kosong untuk: " + ", ".join(empty) + ".")
     return sections
+
+
+def parse_groups_by_account(text, accounts):
+    """Daftar link grup per akun (label nama grup dibuang)."""
+    raw = _parse_group_sections(text, accounts)
+    return {account: [parse_group_line(line)["url"] for line in lines]
+            for account, lines in raw.items()}
 
 
 def validate_delays(dmin, dmax, batch):
@@ -243,26 +292,75 @@ def extract_group_links(html):
     return found
 
 
-def merge_groups_text(existing_text, account, urls, accounts):
-    """Gabungkan link grup hasil penemuan ke teks daftar grup per akun."""
+GENERIC_GROUP_LABELS = {
+    "lihat grup", "view group", "grup", "groups", "gabung", "join",
+    "anggota", "members", "publik", "public", "privat", "private",
+}
+
+
+def extract_group_entries(html):
+    """Ekstrak [{name, url}] grup dari HTML, nama dari teks tautannya."""
+    import html as html_module
+    entries, seen = [], {}
+    anchor_re = re.compile(
+        r'<a\b[^>]*href="([^"]*/groups/([A-Za-z0-9._-]+)[^"]*)"[^>]*>(.*?)</a>',
+        re.I | re.S)
+    for _href, slug, inner in anchor_re.findall(str(html or "")):
+        slug = slug.strip(".")
+        if not slug or slug.lower() in RESERVED_GROUP_SLUGS:
+            continue
+        text = re.sub(r"<[^>]+>", " ", inner)
+        name = " ".join(html_module.unescape(text).split())
+        if name.lower() in GENERIC_GROUP_LABELS or len(name) < 3:
+            name = ""
+        url = f"https://www.facebook.com/groups/{slug}/"
+        key = slug.lower()
+        if key in seen:
+            if name and len(name) > len(seen[key]["name"]):
+                seen[key]["name"] = name
+            continue
+        entry = {"name": name, "url": url}
+        seen[key] = entry
+        entries.append(entry)
+    for url in extract_group_links(html):
+        slug = url.rstrip("/").rsplit("/", 1)[-1].lower()
+        if slug not in seen:
+            entry = {"name": "", "url": url}
+            seen[slug] = entry
+            entries.append(entry)
+    return entries
+
+
+def merge_groups_text(existing_text, account, entries, accounts):
+    """Gabungkan grup hasil penemuan ({name,url} atau link) ke teks per akun."""
     try:
-        sections = parse_groups_by_account(existing_text, accounts)
+        sections = parse_named_groups_by_account(existing_text, accounts)
     except ValueError:
         sections = {name: [] for name in accounts}
     current = sections.setdefault(account, [])
-    known = {parse_group_target(u)["username"] for u in current if parse_group_target(u)}
+    by_key = {}
+    for entry in current:
+        target = parse_group_target(entry["url"])
+        if target:
+            by_key[target["username"]] = entry
     added = 0
-    for url in urls:
+    for item in entries:
+        if isinstance(item, dict):
+            name, url = str(item.get("name") or "").strip(), item.get("url") or ""
+        else:
+            name, url = "", item
         target = parse_group_target(url)
-        if target and target["username"] not in known:
-            current.append(target["url"])
-            known.add(target["username"])
+        if not target:
+            continue
+        existing = by_key.get(target["username"])
+        if existing is None:
+            entry = {"name": name, "url": target["url"]}
+            current.append(entry)
+            by_key[target["username"]] = entry
             added += 1
-    lines = []
-    for name in accounts:
-        lines.append(f"[{name}]")
-        lines.extend(sections.get(name, []))
-    return "\n".join(lines) + "\n", added
+        elif name and not existing.get("name"):
+            existing["name"] = name
+    return format_groups_text(sections, accounts), added
 
 
 def facebook_bases():
@@ -305,6 +403,8 @@ class FacebookGroupSpam:
         for base in facebook_bases():
             url = base + (path if path.startswith("/") else "/" + path)
             for attempt in (1, 2):
+                if STOP.is_set():
+                    raise RuntimeError("Dihentikan pengguna.")
                 try:
                     page.goto(url, timeout=timeout, wait_until="domcontentloaded")
                     return url
@@ -318,6 +418,25 @@ class FacebookGroupSpam:
             "https://www.facebook.com di Chrome biasa; bila juga gagal, "
             "periksa internet/VPN/proxy atau ganti jaringan (mis. hotspot HP). "
             "Detail: " + " | ".join(errors))
+
+    def goto_facebook_url(self, page, url, timeout=60000):
+        """Buka URL Facebook lengkap (mis. halaman grup) dengan cadangan subdomain.
+
+        Path/query dipertahankan, host-nya diganti mengikuti facebook_bases(),
+        jadi posting dan komentar ikut tertolong bila salah satu subdomain
+        diputus jaringan, bukan hanya login/penemuan grup.
+        """
+        from urllib.parse import urlsplit
+        parts = urlsplit(str(url or ""))
+        if parts.hostname and parts.hostname.endswith("facebook.com"):
+            path = parts.path or "/"
+            if parts.query:
+                path += "?" + parts.query
+            if parts.fragment:
+                path += "#" + parts.fragment
+            return self.goto_facebook(page, path, timeout=timeout)
+        page.goto(url, timeout=timeout, wait_until="domcontentloaded")
+        return url
 
     def close(self):
         print("[*] Menutup browser...")
@@ -342,7 +461,7 @@ class FacebookGroupSpam:
         )
         try:
             page = context.new_page()
-            bot.goto_facebook(page, "/")
+            self.goto_facebook(page, "/")
 
             print("\n" + "="*50)
             print("INSTRUKSI: Login manual -> Sampai masuk BERANDA.")
@@ -627,7 +746,7 @@ class FacebookGroupSpam:
 
             print(f"\n[*] Membuka: {target_url}")
             try:
-                page.goto(target_url, timeout=60000)
+                self.goto_facebook_url(page, target_url)
                 wait(8)
 
                 if page.locator("//div[@aria-label='Gabung ke grup' or @aria-label='Join group']").count() > 0:
@@ -835,7 +954,7 @@ class FacebookGroupSpam:
         if not marker:
             return
         try:
-            page.goto(group_url, timeout=60000)
+            self.goto_facebook_url(page, group_url)
             wait(6)
 
             article = page.locator("div[role='article']").filter(has_text=marker).first
@@ -884,14 +1003,18 @@ class FacebookGroupSpam:
         """Buka halaman daftar/pencarian grup, scroll, kumpulkan link grup."""
         self.goto_facebook(page, path)
         wait(5)
-        found, seen = [], set()
+        found, seen = [], {}
         for _ in range(max_scrolls):
-            for link in extract_group_links(page.content()):
-                if link not in seen:
-                    seen.add(link)
-                    found.append(link)
-                    if len(found) >= limit:
-                        return found
+            for entry in extract_group_entries(page.content()):
+                key = entry["url"].lower()
+                if key in seen:
+                    if entry["name"] and len(entry["name"]) > len(seen[key]["name"]):
+                        seen[key]["name"] = entry["name"]
+                    continue
+                seen[key] = entry
+                found.append(entry)
+                if len(found) >= limit:
+                    return found
             try:
                 page.mouse.wheel(0, 4000)
             except Exception:
@@ -928,43 +1051,99 @@ class FacebookGroupSpam:
             if target
         }
         added = 0
-        for url in found:
-            target = parse_group_target(url)
+        for entry in found:
+            target = parse_group_target(entry["url"])
             if target and target["username"] not in existing:
-                groups_list.append({"url": target["url"], "username": target["username"]})
+                groups_list.append({"name": entry.get("name", ""),
+                                    "url": target["url"],
+                                    "username": target["username"]})
                 existing.add(target["username"])
                 added += 1
         return added
 
 
-def discover_groups(account_file, mode="joined", keyword="", limit=100):
-    """Temukan grup memakai sesi satu akun.
-
-    mode="joined": grup yang sudah diikuti akun (siap diposting).
-    mode="search": kandidat grup dari kata kunci (perlu gabung manual dulu;
-    fungsi ini tidak pernah mengklik Gabung dan tidak posting apa pun).
-    Mengembalikan daftar URL grup.
-    """
+def _open_account_page(account_file):
+    """Buka browser+halaman dengan sesi akun; kembalikan (bot, context, page)."""
     account_file = safe_session_filename(account_file)
     if not os.path.exists(account_file):
         raise ValueError(f"File sesi {account_file} belum ada.")
     bot = FacebookGroupSpam()
     try:
         context = bot.browser.new_context(no_viewport=True)
-        try:
-            with open(account_file, encoding="utf-8") as f:
-                context.add_cookies(json.load(f))
-            page = context.new_page()
-            bot.goto_facebook(page, "/")
-            wait(5)
-            if page.locator("input[name='email']").count() > 0:
-                raise ValueError(f"Sesi {account_file} mati; buat sesi login ulang.")
-            if mode == "search":
-                return bot.search_groups(page, keyword, limit=limit)
-            return bot.collect_joined_groups(page, limit=limit)
-        finally:
-            context.close()
+        with open(account_file, encoding="utf-8") as f:
+            context.add_cookies(json.load(f))
+        page = context.new_page()
+        bot.goto_facebook(page, "/")
+        wait(5)
+        if page.locator("input[name='email']").count() > 0:
+            raise ValueError(f"Sesi {account_file} mati; buat sesi login ulang.")
+        return bot, context, page
+    except Exception:
+        bot.close()
+        raise
+
+
+def discover_groups(account_file, mode="joined", keyword="", limit=100):
+    """Temukan grup memakai sesi satu akun; kembalikan [{name, url}].
+
+    mode="joined": grup yang sudah diikuti akun (siap diposting).
+    mode="search": kandidat grup dari kata kunci (perlu gabung manual dulu;
+    fungsi ini tidak pernah mengklik Gabung dan tidak posting apa pun).
+    """
+    bot, context, page = _open_account_page(account_file)
+    try:
+        if mode == "search":
+            return bot.search_groups(page, keyword, limit=limit)
+        return bot.collect_joined_groups(page, limit=limit)
     finally:
+        context.close()
+        bot.close()
+
+
+def clean_group_name(title):
+    """Bersihkan judul halaman grup menjadi nama grup."""
+    name = " ".join(str(title or "").split())
+    for suffix in (" | Facebook", " - Facebook"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)].strip()
+    if name.lower() in ("facebook", "grup", "groups", ""):
+        return ""
+    return name
+
+
+def resolve_group_names(account_file, urls):
+    """Kunjungi tiap link grup dan ambil nama grupnya; kembalikan [{name,url}]."""
+    bot, context, page = _open_account_page(account_file)
+    results = []
+    try:
+        for url in urls:
+            target = parse_group_target(url)
+            if not target:
+                continue
+            name = ""
+            try:
+                page.goto(target["url"], timeout=60000,
+                          wait_until="domcontentloaded")
+                wait(4)
+                try:
+                    heading = page.locator("h1").first.inner_text(timeout=3000)
+                    name = clean_group_name(heading)
+                except Exception:
+                    pass
+                if not name:
+                    name = clean_group_name(page.title())
+                # Link share berubah menjadi link grup biasa setelah redirect.
+                final = parse_group_target(page.url)
+                if final:
+                    target = final
+            except Exception as e:
+                print(f"[-] Gagal mengambil nama grup {url}: {e}")
+            print(f"[*] {name or '(nama tidak ditemukan)'} | {target['url']}")
+            results.append({"name": name, "url": target["url"]})
+            wait(2)
+        return results
+    finally:
+        context.close()
         bot.close()
 
 
