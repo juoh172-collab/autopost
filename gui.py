@@ -90,6 +90,8 @@ class App:
         ttk.Entry(r, textvariable=self.group_keyword, width=22).pack(side="left")
         ttk.Button(r, text="Cari grup",
                    command=lambda: self.discover("search")).pack(side="left", **pad)
+        ttk.Button(r, text="Ubah link jadi nama grup",
+                   command=self.resolve_names).pack(side="left", **pad)
 
         # Jeda
         r = ttk.LabelFrame(frm, text="Jeda")
@@ -275,11 +277,11 @@ class App:
             try:
                 targets = accounts if mode == "joined" else accounts[:1]
                 for account in targets:
-                    urls = bot.discover_groups(account, mode=mode, keyword=keyword)
-                    text, added = bot.merge_groups_text(text, account, urls, accounts)
-                    print(f"[+] {account}: ditemukan {len(urls)} grup, {added} baru ditambahkan ke daftar.")
-                    for url in urls:
-                        print(f"    {url}")
+                    entries = bot.discover_groups(account, mode=mode, keyword=keyword)
+                    text, added = bot.merge_groups_text(text, account, entries, accounts)
+                    print(f"[+] {account}: ditemukan {len(entries)} grup, {added} baru ditambahkan ke daftar.")
+                    for entry in entries:
+                        print(f"    {bot.format_group_line(entry)}")
                 if mode == "search":
                     print("[!] Hasil pencarian adalah kandidat. Gabung grupnya manual dulu; "
                           "aplikasi tidak mengklik Gabung dan grup yang belum diikuti akan dilewati saat posting.")
@@ -290,6 +292,52 @@ class App:
                 self.root.after(0, apply_text)
             except Exception as e:
                 print(f"[-] Gagal menemukan grup: {e}")
+            finally:
+                self.root.after(0, lambda: self.set_running(False))
+
+        self.set_running(True)
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+
+    def resolve_names(self):
+        """Kunjungi link grup di daftar dan ganti tampilannya jadi nama grup."""
+        if self.thread and self.thread.is_alive():
+            messagebox.showwarning("Sedang berjalan", "Tunggu proses saat ini selesai.")
+            return
+        try:
+            accounts = bot.parse_session_filenames(self.account.get().strip())
+            sections = bot.parse_named_groups_by_account(
+                self.groups_text.get("1.0", "end"), accounts)
+        except ValueError as e:
+            messagebox.showwarning("Daftar grup", str(e))
+            return
+        missing = [a for a in accounts if not os.path.exists(os.path.join(DATA_DIR, a))]
+        if missing:
+            messagebox.showwarning("Belum login", "File sesi belum ada: " + ", ".join(missing))
+            return
+
+        def work():
+            try:
+                for account in accounts:
+                    unnamed = [e["url"] for e in sections[account] if not e["name"]]
+                    if not unnamed:
+                        continue
+                    print(f"[*] {account}: mengambil nama {len(unnamed)} grup...")
+                    resolved = bot.resolve_group_names(account, unnamed)
+                    by_url = {e["url"]: e for e in resolved}
+                    sections[account] = [
+                        by_url.get(e["url"], e) if not e["name"] else e
+                        for e in sections[account]]
+                text = bot.format_groups_text(sections, accounts)
+                def apply_text():
+                    self.groups_text.delete("1.0", "end")
+                    self.groups_text.insert("1.0", text)
+                    self.save_settings()
+                self.root.after(0, apply_text)
+                print("[+] Daftar grup sekarang tampil dengan nama grup, terurut A-Z. "
+                      "Hapus baris grup yang tidak mau dipostingi.")
+            except Exception as e:
+                print(f"[-] Gagal mengambil nama grup: {e}")
             finally:
                 self.root.after(0, lambda: self.set_running(False))
 
