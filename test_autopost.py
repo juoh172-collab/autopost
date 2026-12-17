@@ -140,6 +140,18 @@ class GroupNameTest(unittest.TestCase):
         self.assertLess(text.index("Alpha Grup"), text.index("Zebra Grup"))
         self.assertIn("Zebra Grup | https://www.facebook.com/groups/111/", text)
 
+    def test_clean_discovered_name_strips_activity(self):
+        self.assertEqual(
+            bot.clean_discovered_name(
+                "Jual Beli iPhone Ciamis Terakhir aktif beberapa detik yang lalu"),
+            "Jual Beli iPhone Ciamis")
+        self.assertEqual(
+            bot.clean_discovered_name("jual beli Terakhir aktif 8 menit lalu"),
+            "jual beli")
+        self.assertEqual(
+            bot.clean_discovered_name("Forum Motor · 12 rb anggota"),
+            "Forum Motor")
+
     def test_clean_group_name(self):
         self.assertEqual(bot.clean_group_name("Jual Beli Motor | Facebook"),
                          "Jual Beli Motor")

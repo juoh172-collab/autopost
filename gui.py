@@ -280,6 +280,9 @@ class App:
                     entries = bot.discover_groups(account, mode=mode, keyword=keyword)
                     text, added = bot.merge_groups_text(text, account, entries, accounts)
                     print(f"[+] {account}: ditemukan {len(entries)} grup, {added} baru ditambahkan ke daftar.")
+                    if not entries:
+                        print(f"[!] {account}: tidak ada grup yang ditemukan. Akun ini mungkin "
+                              "belum mengikuti grup, atau sesinya perlu dibuat ulang.")
                     for entry in entries:
                         print(f"    {bot.format_group_line(entry)}")
                 if mode == "search":
