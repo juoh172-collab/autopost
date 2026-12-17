@@ -98,6 +98,8 @@ def validate_job(data):
         "delay_max": dmax,
         "batch_delay": batch,
         "loop": bool(data.get("loop")),
+        "prefer_anonymous": data.get("prefer_anonymous") is not False,
+        "require_anonymous": bool(data.get("require_anonymous")),
         "images": images,
     }
 
@@ -124,6 +126,8 @@ def _run_job(job):
         bot.IMAGE_FILENAMES = job["images"]
         bot.PER_POST_DELAY_RANGE = (job["delay_min"], job["delay_max"])
         bot.LOOP_POSTING = job["loop"]
+        bot.PREFER_ANONYMOUS = job["prefer_anonymous"]
+        bot.REQUIRE_ANONYMOUS = job["require_anonymous"]
         bot.BATCH_DELAY_SECONDS = job["batch_delay"]
         bot.AUTO_ADD_GROUPS = False
         bot.FacebookGroupSpam().run()
@@ -174,6 +178,8 @@ def _save_settings(data):
     keep = {k: data.get(k, "") for k in
             ("post", "comment", "accounts", "groups", "delay_min", "delay_max", "batch_delay")}
     keep["loop"] = bool(data.get("loop"))
+    keep["prefer_anonymous"] = data.get("prefer_anonymous") is not False
+    keep["require_anonymous"] = bool(data.get("require_anonymous"))
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         json.dump(keep, f, indent=2)
 
@@ -225,6 +231,8 @@ small{color:#52525b}
 <div><label>Jeda putaran (detik)</label><input name="batch_delay" type="number" min="5" step="any" value="{{ s.get("batch_delay",900) }}"></div>
 </div>
 <label><input type="checkbox" name="loop" style="width:auto" {% if s.get("loop") %}checked{% endif %}> Ulangi terus</label>
+<label><input type="checkbox" name="prefer_anonymous" style="width:auto" {% if s.get("prefer_anonymous") is not false %}checked{% endif %}> Utamakan posting anonim bila grup menyediakannya</label>
+<label><input type="checkbox" name="require_anonymous" style="width:auto" {% if s.get("require_anonymous") %}checked{% endif %}> Wajib anonim (lewati grup tanpa opsi anonim)</label>
 <p><button type="submit">▶ Mulai</button></p>
 </form>
 <form method="post" action="/stop">
@@ -344,6 +352,8 @@ def run():
     data = {k: request.form.get(k, "") for k in
             ("post", "comment", "accounts", "groups", "delay_min", "delay_max", "batch_delay")}
     data["loop"] = bool(request.form.get("loop"))
+    data["prefer_anonymous"] = bool(request.form.get("prefer_anonymous"))
+    data["require_anonymous"] = bool(request.form.get("require_anonymous"))
     data["images"] = []
     photo = request.files.get("photo")
     if photo and photo.filename:

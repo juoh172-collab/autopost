@@ -31,6 +31,16 @@ Catatan versi Playwright: versi dipin di `requirements.txt` (1.56.0) karena Play
 ## Membuat AutoPostFB.app
 Jalankan `./build_mac.sh` di Mac. Hasilnya di `dist/AutoPostFB.app`.
 
+## Posting anonim
+Secara bawaan aplikasi **mengutamakan posting anonim**: bila grup menyediakan
+tombol/switch "Posting anonim" (atau "Anonymous post"), mode itu diaktifkan
+sebelum teks diisi. Bila grup tidak menyediakannya, aplikasi lanjut posting
+biasa dan mencatatnya di Log. Centang **Wajib anonim** di GUI/dashboard bila
+grup tanpa opsi anonim harus dilewati. Komentar otomatis dilewati pada
+postingan anonim agar nama asli tidak muncul. Perhatikan: postingan anonim
+sering menunggu persetujuan admin grup, dan admin tetap bisa melihat identitas
+pengirimnya.
+
 ## Online di VPS 24 jam (dashboard HP + API untuk Muse)
 Lihat [DEPLOY_VPS.md](DEPLOY_VPS.md): dashboard web berpassword di belakang
 HTTPS (Caddy), upload sesi `akun1.json`/`akun2.json`/`akun3.json`, daftar grup
