@@ -154,7 +154,7 @@ def parse_group_target(raw_url):
     group_id = extract_group_id(raw)
     if not group_id:
         return None
-    return {"url": f"https://web.facebook.com/groups/{group_id}/", "username": group_id}
+    return {"url": f"https://www.facebook.com/groups/{group_id}/", "username": group_id}
 
 
 def normalize_groups(groups):
@@ -265,6 +265,19 @@ def merge_groups_text(existing_text, account, urls, accounts):
     return "\n".join(lines) + "\n", added
 
 
+def facebook_bases():
+    """Alamat Facebook yang dicoba berurutan.
+
+    Bawaan www lalu web: sebagian jaringan/ISP memutus salah satu subdomain
+    (net::ERR_CONNECTION_CLOSED) padahal yang lain bisa dibuka. Bisa dipaksa
+    lewat env AUTOPOST_FACEBOOK_BASE=https://www.facebook.com
+    """
+    forced = os.environ.get("AUTOPOST_FACEBOOK_BASE", "").strip().rstrip("/")
+    if forced:
+        return [forced]
+    return ["https://www.facebook.com", "https://web.facebook.com"]
+
+
 class FacebookGroupSpam:
     def __init__(self) -> None:
         print("[*] Memulai Playwright...")
@@ -285,6 +298,26 @@ class FacebookGroupSpam:
         except Exception:
             self.playwright.stop()
             raise
+
+    def goto_facebook(self, page, path="/", timeout=60000):
+        """Buka halaman Facebook dengan cadangan subdomain dan percobaan ulang."""
+        errors = []
+        for base in facebook_bases():
+            url = base + (path if path.startswith("/") else "/" + path)
+            for attempt in (1, 2):
+                try:
+                    page.goto(url, timeout=timeout, wait_until="domcontentloaded")
+                    return url
+                except Exception as e:
+                    errors.append(f"{url} (percobaan {attempt}): {e}")
+                    print(f"[-] Gagal membuka {url} (percobaan {attempt}): {e}")
+                    wait(3)
+        raise RuntimeError(
+            "Tidak bisa membuka Facebook dari jaringan ini "
+            "(koneksi diputus sebelum halaman termuat). Coba buka "
+            "https://www.facebook.com di Chrome biasa; bila juga gagal, "
+            "periksa internet/VPN/proxy atau ganti jaringan (mis. hotspot HP). "
+            "Detail: " + " | ".join(errors))
 
     def close(self):
         print("[*] Menutup browser...")
@@ -309,7 +342,7 @@ class FacebookGroupSpam:
         )
         try:
             page = context.new_page()
-            page.goto("https://web.facebook.com", timeout=60000)
+            bot.goto_facebook(page, "/")
 
             print("\n" + "="*50)
             print("INSTRUKSI: Login manual -> Sampai masuk BERANDA.")
@@ -425,7 +458,7 @@ class FacebookGroupSpam:
                             context.add_cookies(json.load(f))
                         page = context.new_page()
                         try:
-                            page.goto("https://web.facebook.com", timeout=60000)
+                            self.goto_facebook(page, "/")
                             wait(5)
                         except Exception:
                             print("[-] Gagal memuat beranda. Skip akun.")
@@ -847,9 +880,9 @@ class FacebookGroupSpam:
         except Exception as e:
             print(f"\t[-] Gagal komentar: {e}")
 
-    def _collect_group_links(self, page, url, limit=100, max_scrolls=12):
+    def _collect_group_links(self, page, path, limit=100, max_scrolls=12):
         """Buka halaman daftar/pencarian grup, scroll, kumpulkan link grup."""
-        page.goto(url, timeout=60000)
+        self.goto_facebook(page, path)
         wait(5)
         found, seen = [], set()
         for _ in range(max_scrolls):
@@ -870,7 +903,7 @@ class FacebookGroupSpam:
         """Daftar grup yang sudah diikuti akun ini."""
         print("	[*] Mengumpulkan grup yang diikuti akun...")
         return self._collect_group_links(
-            page, "https://web.facebook.com/groups/joins/", limit=limit)
+            page, "/groups/joins/", limit=limit)
 
     def search_groups(self, page, keyword, limit=30):
         """Cari grup dari kata kunci. Hasilnya kandidat; belum tentu diikuti."""
@@ -881,7 +914,7 @@ class FacebookGroupSpam:
         print(f"	[*] Mencari grup: {keyword}")
         return self._collect_group_links(
             page,
-            f"https://web.facebook.com/search/groups/?q={quote_plus(keyword)}",
+            f"/search/groups/?q={quote_plus(keyword)}",
             limit=limit)
 
     def add_groups_from_account(self, page, groups_list):
@@ -922,7 +955,7 @@ def discover_groups(account_file, mode="joined", keyword="", limit=100):
             with open(account_file, encoding="utf-8") as f:
                 context.add_cookies(json.load(f))
             page = context.new_page()
-            page.goto("https://web.facebook.com", timeout=60000)
+            bot.goto_facebook(page, "/")
             wait(5)
             if page.locator("input[name='email']").count() > 0:
                 raise ValueError(f"Sesi {account_file} mati; buat sesi login ulang.")

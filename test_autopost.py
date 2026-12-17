@@ -1,4 +1,5 @@
 """Unit test untuk helper murni di main.py (tanpa browser/Facebook)."""
+import os
 import sys
 import types
 import unittest
@@ -107,6 +108,28 @@ class DiscoverGroupsTest(unittest.TestCase):
         self.assertEqual(added, 1)
         self.assertIn("groups/333", text)
         self.assertIn("groups/222", text)
+
+
+class FacebookBasesTest(unittest.TestCase):
+    def test_default_www_then_web(self):
+        old = os.environ.pop("AUTOPOST_FACEBOOK_BASE", None)
+        try:
+            self.assertEqual(bot.facebook_bases(),
+                             ["https://www.facebook.com", "https://web.facebook.com"])
+        finally:
+            if old is not None:
+                os.environ["AUTOPOST_FACEBOOK_BASE"] = old
+
+    def test_env_forces_base(self):
+        old = os.environ.get("AUTOPOST_FACEBOOK_BASE")
+        os.environ["AUTOPOST_FACEBOOK_BASE"] = "https://www.facebook.com/"
+        try:
+            self.assertEqual(bot.facebook_bases(), ["https://www.facebook.com"])
+        finally:
+            if old is None:
+                del os.environ["AUTOPOST_FACEBOOK_BASE"]
+            else:
+                os.environ["AUTOPOST_FACEBOOK_BASE"] = old
 
 
 class ValidateDelaysTest(unittest.TestCase):
