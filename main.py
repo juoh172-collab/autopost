@@ -353,10 +353,27 @@ def extract_group_entries(html):
 
 def merge_groups_text(existing_text, account, entries, accounts):
     """Gabungkan grup hasil penemuan ({name,url} atau link) ke teks per akun."""
-    try:
-        sections = parse_named_groups_by_account(existing_text, accounts)
-    except ValueError:
-        sections = {name: [] for name in accounts}
+    # Parse longgar: bagian akun lain boleh masih kosong saat penemuan
+    # berjalan berurutan. Parser ketat untuk posting menolak bagian kosong,
+    # dan memakainya di sini menghapus grup akun yang sudah ditemukan.
+    sections = {name: [] for name in accounts}
+    current = None
+    for raw_line in str(existing_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        header = re.match(r"^\[\s*([^\]]+)\]\s*$", line)
+        if header:
+            try:
+                name = safe_session_filename(header.group(1).strip())
+            except ValueError:
+                current = None
+                continue
+            current = name if name in sections else None
+            continue
+        entry = parse_group_line(line)
+        if parse_group_target(entry["url"]):
+            sections[current or account].append(entry)
     for section_entries in sections.values():
         for section_entry in section_entries:
             section_entry["name"] = clean_discovered_name(section_entry.get("name"))

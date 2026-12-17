@@ -140,6 +140,23 @@ class GroupNameTest(unittest.TestCase):
         self.assertLess(text.index("Alpha Grup"), text.index("Zebra Grup"))
         self.assertIn("Zebra Grup | https://www.facebook.com/groups/111/", text)
 
+    def test_merge_sequential_accounts_keeps_first(self):
+        # Regresi: grup akun1 hilang saat grup akun2 digabungkan karena
+        # bagian [akun2.json] masih kosong pada penggabungan pertama.
+        accounts = ["akun1.json", "akun2.json"]
+        text, _ = bot.merge_groups_text(
+            "", "akun1.json",
+            [{"name": "Grup Akun Satu", "url": "https://www.facebook.com/groups/111/"}],
+            accounts)
+        text, _ = bot.merge_groups_text(
+            text, "akun2.json",
+            [{"name": "Grup Akun Dua", "url": "https://www.facebook.com/groups/222/"}],
+            accounts)
+        self.assertIn("Grup Akun Satu | https://www.facebook.com/groups/111/", text)
+        self.assertIn("Grup Akun Dua | https://www.facebook.com/groups/222/", text)
+        self.assertLess(text.index("[akun1.json]"), text.index("Grup Akun Satu"))
+        self.assertLess(text.index("Grup Akun Satu"), text.index("[akun2.json]"))
+
     def test_clean_discovered_name_strips_activity(self):
         self.assertEqual(
             bot.clean_discovered_name(
