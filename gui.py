@@ -1,0 +1,291 @@
+import json
+import os
+import queue
+import sys
+import threading
+import tkinter as tk
+from tkinter import filedialog, messagebox, scrolledtext, ttk
+
+# Semua data (cookie, daftar grup, pengaturan) disimpan di folder ini
+DATA_DIR = os.path.join(os.path.expanduser("~"), "AutoPostFB")
+os.makedirs(DATA_DIR, exist_ok=True)
+os.chdir(DATA_DIR)
+
+import main as bot  # noqa: E402
+
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+
+
+class QueueWriter:
+    def __init__(self, q):
+        self.q = q
+
+    def write(self, text):
+        if text:
+            self.q.put(text)
+
+    def flush(self):
+        pass
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        root.title("Auto Post Facebook Group")
+        root.geometry("760x860")
+        self.log_q = queue.Queue()
+        self.thread = None
+        self.images = []
+
+        sys.stdout = QueueWriter(self.log_q)
+        sys.stderr = QueueWriter(self.log_q)
+
+        pad = {"padx": 8, "pady": 4}
+        frm = ttk.Frame(root)
+        frm.pack(fill="both", expand=True, padx=8, pady=8)
+
+        # Akun
+        r = ttk.LabelFrame(frm, text="Akun")
+        r.pack(fill="x", **pad)
+        ttk.Label(r, text="Nama file sesi:").pack(side="left", **pad)
+        self.account = tk.StringVar(value="akun1.json")
+        ttk.Entry(r, textvariable=self.account, width=20).pack(side="left", **pad)
+        ttk.Button(r, text="Buat Sesi Login", command=self.create_session).pack(side="left", **pad)
+
+        # Teks postingan
+        r = ttk.LabelFrame(frm, text="Teks postingan")
+        r.pack(fill="both", **pad)
+        self.post_text = scrolledtext.ScrolledText(r, height=7, wrap="word")
+        self.post_text.pack(fill="both", padx=6, pady=6)
+
+        # Komentar
+        r = ttk.LabelFrame(frm, text="Komentar penjelasan di postingan sendiri (kosongkan jika tidak dipakai)")
+        r.pack(fill="both", **pad)
+        self.comment_text = scrolledtext.ScrolledText(r, height=3, wrap="word")
+        self.comment_text.pack(fill="both", padx=6, pady=6)
+
+        # Foto
+        r = ttk.LabelFrame(frm, text="Foto (opsional)")
+        r.pack(fill="x", **pad)
+        self.img_list = tk.Listbox(r, height=3)
+        self.img_list.pack(side="left", fill="x", expand=True, padx=6, pady=6)
+        b = ttk.Frame(r)
+        b.pack(side="right", padx=6)
+        ttk.Button(b, text="Tambah", command=self.add_images).pack(fill="x")
+        ttk.Button(b, text="Hapus", command=self.remove_image).pack(fill="x")
+
+        # Grup
+        r = ttk.LabelFrame(frm, text="Daftar grup (satu link atau ID per baris)")
+        r.pack(fill="both", **pad)
+        self.groups_text = scrolledtext.ScrolledText(r, height=5, wrap="none")
+        self.groups_text.pack(fill="both", padx=6, pady=6)
+
+        # Jeda
+        r = ttk.LabelFrame(frm, text="Jeda")
+        r.pack(fill="x", **pad)
+        self.dmin = tk.StringVar(value="10")
+        self.dmax = tk.StringVar(value="25")
+        self.batch = tk.StringVar(value="120")
+        self.loop = tk.BooleanVar(value=False)
+        ttk.Label(r, text="Antar grup (detik):").pack(side="left", **pad)
+        ttk.Entry(r, textvariable=self.dmin, width=5).pack(side="left")
+        ttk.Label(r, text="s/d").pack(side="left", **pad)
+        ttk.Entry(r, textvariable=self.dmax, width=5).pack(side="left")
+        ttk.Checkbutton(r, text="Ulangi terus", variable=self.loop).pack(side="left", padx=16)
+        ttk.Label(r, text="Jeda putaran (detik):").pack(side="left")
+        ttk.Entry(r, textvariable=self.batch, width=6).pack(side="left", **pad)
+
+        # Tombol
+        r = ttk.Frame(frm)
+        r.pack(fill="x", **pad)
+        self.start_btn = ttk.Button(r, text="▶ Mulai", command=self.start)
+        self.start_btn.pack(side="left", **pad)
+        self.stop_btn = ttk.Button(r, text="■ Berhenti", command=self.stop, state="disabled")
+        self.stop_btn.pack(side="left", **pad)
+
+        # Log
+        r = ttk.LabelFrame(frm, text="Log")
+        r.pack(fill="both", expand=True, **pad)
+        self.log = scrolledtext.ScrolledText(r, height=10, state="disabled")
+        self.log.pack(fill="both", expand=True, padx=6, pady=6)
+
+        self.load_settings()
+        root.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.poll_log()
+
+    # ---------- util ----------
+    def poll_log(self):
+        try:
+            while True:
+                text = self.log_q.get_nowait()
+                self.log.configure(state="normal")
+                self.log.insert("end", text)
+                self.log.see("end")
+                self.log.configure(state="disabled")
+        except queue.Empty:
+            pass
+        self.root.after(200, self.poll_log)
+
+    def add_images(self):
+        files = filedialog.askopenfilenames(
+            filetypes=[("Gambar", "*.jpg *.jpeg *.png *.webp")])
+        for f in files:
+            if f not in self.images:
+                self.images.append(f)
+                self.img_list.insert("end", f)
+
+    def remove_image(self):
+        for i in reversed(self.img_list.curselection()):
+            self.img_list.delete(i)
+            del self.images[i]
+
+    def save_settings(self):
+        data = {
+            "account": self.account.get(),
+            "post": self.post_text.get("1.0", "end").strip(),
+            "comment": self.comment_text.get("1.0", "end").strip(),
+            "images": self.images,
+            "groups": self.groups_text.get("1.0", "end").strip(),
+            "dmin": self.dmin.get(), "dmax": self.dmax.get(),
+            "batch": self.batch.get(), "loop": self.loop.get(),
+        }
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+
+    def load_settings(self):
+        if not os.path.exists(SETTINGS_FILE):
+            return
+        try:
+            with open(SETTINGS_FILE, encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception:
+            return
+        self.account.set(d.get("account", "akun1.json"))
+        self.post_text.insert("1.0", d.get("post", ""))
+        self.comment_text.insert("1.0", d.get("comment", ""))
+        self.groups_text.insert("1.0", d.get("groups", ""))
+        for p in d.get("images", []):
+            if os.path.exists(p):
+                self.images.append(p)
+                self.img_list.insert("end", p)
+        self.dmin.set(d.get("dmin", "10"))
+        self.dmax.set(d.get("dmax", "25"))
+        self.batch.set(d.get("batch", "120"))
+        self.loop.set(d.get("loop", False))
+
+    def set_running(self, running):
+        self.start_btn.configure(state="disabled" if running else "normal")
+        self.stop_btn.configure(state="normal" if running else "disabled")
+
+    # ---------- aksi ----------
+    def create_session(self):
+        if self.thread and self.thread.is_alive():
+            return
+        name = self.account.get().strip() or "akun1.json"
+        if not name.endswith(".json"):
+            name += ".json"
+        self.account.set(name)
+        bot.STOP.clear()
+        done = threading.Event()
+
+        def ask():
+            messagebox.showinfo(
+                "Login",
+                "Login ke Facebook di jendela browser yang terbuka.\n"
+                "Setelah masuk ke Beranda, klik OK di sini.")
+            done.set()
+
+        def wait_fn():
+            self.root.after(0, ask)
+            done.wait()
+
+        def work():
+            app = None
+            try:
+                app = bot.FacebookGroupSpam()
+                app.create_new_session(filename=name, wait_fn=wait_fn)
+            except Exception as e:
+                print(f"[-] Gagal membuat sesi: {e}")
+            finally:
+                if app:
+                    try:
+                        app.close()
+                    except Exception:
+                        pass
+                self.root.after(0, lambda: self.set_running(False))
+
+        self.set_running(True)
+        self.stop_btn.configure(state="disabled")
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+
+    def start(self):
+        post = self.post_text.get("1.0", "end").strip()
+        raw_groups = [g.strip() for g in self.groups_text.get("1.0", "end").splitlines() if g.strip()]
+        if not post:
+            messagebox.showwarning("Kosong", "Teks postingan belum diisi.")
+            return
+        if not raw_groups:
+            messagebox.showwarning("Kosong", "Daftar grup belum diisi.")
+            return
+        account = self.account.get().strip()
+        if not os.path.exists(os.path.join(DATA_DIR, account)):
+            messagebox.showwarning("Belum login", f"File sesi {account} belum ada. Klik 'Buat Sesi Login' dulu.")
+            return
+        try:
+            dmin, dmax = float(self.dmin.get()), float(self.dmax.get())
+            batch = float(self.batch.get())
+        except ValueError:
+            messagebox.showwarning("Jeda", "Nilai jeda harus berupa angka.")
+            return
+        if dmin < 5 or dmax < dmin:
+            messagebox.showwarning("Jeda", "Jeda minimal 5 detik dan batas atas harus >= batas bawah.")
+            return
+
+        self.save_settings()
+        with open(os.path.join(DATA_DIR, "groups.json"), "w", encoding="utf-8") as f:
+            json.dump([{"url": g} for g in raw_groups], f, indent=2)
+
+        comment = self.comment_text.get("1.0", "end").strip()
+        bot.STOP.clear()
+        bot.CREATE_SESSION = False
+        bot.POST_CONTENT = post
+        bot.COMMENT_CONTENT = comment
+        bot.AUTO_COMMENT_OWN_POST = bool(comment)
+        bot.ACCOUNTS_LIST = [account]
+        bot.IMAGE_FILENAMES = list(self.images)
+        bot.PER_POST_DELAY_RANGE = (dmin, dmax)
+        bot.LOOP_POSTING = self.loop.get()
+        bot.BATCH_DELAY_SECONDS = batch
+        bot.AUTO_ADD_GROUPS = False
+
+        def work():
+            try:
+                bot.FacebookGroupSpam().run()
+            except Exception as e:
+                print(f"[-] Error: {e}")
+            finally:
+                print("\n[*] Selesai / berhenti.\n")
+                self.root.after(0, lambda: self.set_running(False))
+
+        self.set_running(True)
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        bot.STOP.set()
+        print("[!] Menghentikan... menunggu langkah saat ini selesai.")
+
+    def on_close(self):
+        bot.STOP.set()
+        try:
+            self.save_settings()
+        except Exception:
+            pass
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
