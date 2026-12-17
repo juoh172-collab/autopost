@@ -1,0 +1,6 @@
+# Dipin ke 1.56.0: Playwright yang lebih baru membutuhkan macOS 14+ dan
+# gagal di macOS lama dengan error dyld "__libcpp_verbose_abort" tidak
+# ditemukan. Versi yang jauh lebih lama (mis. 1.49) gagal di Python baru
+# karena greenlet lama tidak bisa dibangun. 1.56.0 terbukti jalan di
+# macOS lama + Python 3.15.
+playwright==1.56.0
