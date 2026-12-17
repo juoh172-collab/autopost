@@ -54,6 +54,55 @@ def parse_session_filenames(text):
     return names
 
 
+def parse_groups_by_account(text, accounts):
+    """Parse daftar grup per akun dari teks GUI.
+
+    Format per akun memakai judul dalam kurung siku:
+        [akun1.json]
+        https://www.facebook.com/groups/111/
+        [akun2.json]
+        https://www.facebook.com/share/g/XYZ/
+
+    Tanpa judul sama sekali, daftar yang sama dipakai semua akun
+    (perilaku lama). Mengembalikan dict {nama_file_sesi: [link, ...]}.
+    """
+    sections = {}
+    current = None
+    shared = []
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        header = re.match(r"^\[\s*([^\]]+)\]\s*$", line)
+        if header:
+            current = safe_session_filename(header.group(1).strip())
+            if current not in accounts:
+                raise ValueError(
+                    f"Judul [{current}] tidak ada di daftar nama file sesi. "
+                    "Samakan ejaannya dengan kolom nama file sesi.")
+            sections.setdefault(current, [])
+            continue
+        if current is None:
+            shared.append(line)
+        else:
+            sections[current].append(line)
+    if not sections:
+        return {account: list(shared) for account in accounts}
+    if shared:
+        raise ValueError(
+            "Ada link grup di atas judul [akun...] pertama. "
+            "Pindahkan link itu ke bawah judul akunnya.")
+    missing = [a for a in accounts if a not in sections]
+    if missing:
+        raise ValueError(
+            "Belum ada daftar grup untuk: " + ", ".join(missing) +
+            ". Tambahkan judul [" + missing[0] + "] beserta link grupnya.")
+    empty = [a for a in accounts if not sections[a]]
+    if empty:
+        raise ValueError("Daftar grup kosong untuk: " + ", ".join(empty) + ".")
+    return sections
+
+
 def validate_delays(dmin, dmax, batch):
     """Kembalikan pesan error bila jeda tidak aman, atau None bila valid."""
     try:
@@ -242,11 +291,26 @@ class FacebookGroupSpam:
 
         try:
             with open(GROUPS_FILE, 'r', encoding='utf-8') as f:
-                groups = normalize_groups(json.load(f))
+                raw_groups = json.load(f)
         except Exception as e:
             print(f"[-] groups.json tidak valid: {e}")
             return
-        if not groups:
+        # groups.json bisa berupa daftar (sama untuk semua akun) atau
+        # dict {nama_file_sesi: daftar} untuk grup berbeda per akun.
+        if isinstance(raw_groups, dict):
+            groups_by_account = {
+                safe_session_filename(name): normalize_groups(items)
+                for name, items in raw_groups.items()
+            }
+            groups = []
+        else:
+            groups_by_account = None
+            groups = normalize_groups(raw_groups)
+        if groups_by_account is not None:
+            if not any(groups_by_account.values()):
+                print("[-] Daftar grup kosong; tidak ada yang dikerjakan.")
+                return
+        elif not groups:
             print("[-] Daftar grup kosong; tidak ada yang dikerjakan.")
             return
 
@@ -273,6 +337,14 @@ class FacebookGroupSpam:
                     if account_file in dead_accounts:
                         continue
                     print(f"\n🚀 AKUN: {account_file}")
+                    if groups_by_account is not None:
+                        account_groups = groups_by_account.get(
+                            os.path.basename(account_file), [])
+                        if not account_groups:
+                            print("[-] Tidak ada daftar grup untuk akun ini; dilewati.")
+                            continue
+                    else:
+                        account_groups = groups
                     if not os.path.exists(account_file):
                         print(f"[-] File cookie tidak ditemukan: {account_file}")
                         dead_accounts.add(account_file)
@@ -300,17 +372,17 @@ class FacebookGroupSpam:
 
                         if AUTO_ADD_GROUPS:
                             try:
-                                added = self.add_groups_from_account(page, groups)
+                                added = self.add_groups_from_account(page, account_groups)
                                 if added:
-                                    groups[:] = normalize_groups(groups)
+                                    account_groups[:] = normalize_groups(account_groups)
                                     with open(GROUPS_FILE, 'w', encoding='utf-8') as gf:
-                                        json.dump(groups, gf, indent=2)
+                                        json.dump(groups_by_account or account_groups, gf, indent=2)
                                     print(f"[+] Ditambahkan {added} grup ke {GROUPS_FILE}")
                             except Exception as e:
                                 print(f"[-] Gagal auto-add grup: {e}")
 
                         any_account_ran = True
-                        self.post_to_groups(page, groups, valid_image_paths)
+                        self.post_to_groups(page, account_groups, valid_image_paths)
                     except Exception as e:
                         print(f"[-] Error Akun Fatal: {e}")
                     finally:

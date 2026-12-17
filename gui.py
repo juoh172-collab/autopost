@@ -75,7 +75,7 @@ class App:
         ttk.Button(b, text="Hapus", command=self.remove_image).pack(fill="x")
 
         # Grup
-        r = ttk.LabelFrame(frm, text="Daftar grup (satu link atau ID per baris)")
+        r = ttk.LabelFrame(frm, text="Daftar grup (satu link per baris; untuk grup berbeda per akun, beri judul [akun1.json], [akun2.json], dst.)")
         r.pack(fill="both", **pad)
         self.groups_text = scrolledtext.ScrolledText(r, height=5, wrap="none")
         self.groups_text.pack(fill="both", padx=6, pady=6)
@@ -234,17 +234,18 @@ class App:
 
     def start(self):
         post = self.post_text.get("1.0", "end").strip()
-        raw_groups = [g.strip() for g in self.groups_text.get("1.0", "end").splitlines() if g.strip()]
+        groups_text = self.groups_text.get("1.0", "end")
         if not post:
             messagebox.showwarning("Kosong", "Teks postingan belum diisi.")
             return
-        if not raw_groups:
+        if not groups_text.strip():
             messagebox.showwarning("Kosong", "Daftar grup belum diisi.")
             return
         try:
             accounts = bot.parse_session_filenames(self.account.get().strip())
+            groups_by_account = bot.parse_groups_by_account(groups_text, accounts)
         except ValueError as e:
-            messagebox.showwarning("Nama file sesi", str(e))
+            messagebox.showwarning("Daftar grup", str(e))
             return
         self.account.set(", ".join(accounts))
         missing = [a for a in accounts if not os.path.exists(os.path.join(DATA_DIR, a))]
@@ -263,7 +264,10 @@ class App:
 
         self.save_settings()
         with open(os.path.join(DATA_DIR, "groups.json"), "w", encoding="utf-8") as f:
-            json.dump([{"url": g} for g in raw_groups], f, indent=2)
+            json.dump(
+                {name: [{"url": g} for g in links]
+                 for name, links in groups_by_account.items()},
+                f, indent=2)
 
         comment = self.comment_text.get("1.0", "end").strip()
         bot.STOP.clear()
