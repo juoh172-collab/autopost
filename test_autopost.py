@@ -73,6 +73,15 @@ https://www.facebook.com/groups/333/
                 "https://x/groups/1/\n[akun1.json]\nhttps://x/groups/2/", self.ACCOUNTS)
 
 
+class AnonymousLabelTest(unittest.TestCase):
+    def test_labels(self):
+        for text in ("Posting anonim", "Post anonymously", "Anonymous post",
+                     "Posting secara anonim", "Peserta anonim"):
+            self.assertTrue(bot.is_anonymous_label(text), text)
+        for text in ("Posting", "Kirim", "Foto/video", "", None):
+            self.assertFalse(bot.is_anonymous_label(text), text)
+
+
 class ValidateDelaysTest(unittest.TestCase):
     def test_valid(self):
         self.assertIsNone(bot.validate_delays(10, 25, 120))

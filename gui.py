@@ -92,6 +92,10 @@ class App:
         ttk.Label(r, text="s/d").pack(side="left", **pad)
         ttk.Entry(r, textvariable=self.dmax, width=5).pack(side="left")
         ttk.Checkbutton(r, text="Ulangi terus", variable=self.loop).pack(side="left", padx=16)
+        self.prefer_anonymous = tk.BooleanVar(value=True)
+        self.require_anonymous = tk.BooleanVar(value=False)
+        ttk.Checkbutton(r, text="Utamakan anonim", variable=self.prefer_anonymous).pack(side="left", padx=4)
+        ttk.Checkbutton(r, text="Wajib anonim", variable=self.require_anonymous).pack(side="left", padx=4)
         ttk.Label(r, text="Jeda putaran (detik):").pack(side="left")
         ttk.Entry(r, textvariable=self.batch, width=6).pack(side="left", **pad)
 
@@ -148,6 +152,8 @@ class App:
             "groups": self.groups_text.get("1.0", "end").strip(),
             "dmin": self.dmin.get(), "dmax": self.dmax.get(),
             "batch": self.batch.get(), "loop": self.loop.get(),
+            "prefer_anonymous": self.prefer_anonymous.get(),
+            "require_anonymous": self.require_anonymous.get(),
         }
         with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
@@ -175,6 +181,8 @@ class App:
         self.dmax.set(str(d.get("dmax", "25")))
         self.batch.set(str(d.get("batch", "120")))
         self.loop.set(d.get("loop") is True)
+        self.prefer_anonymous.set(d.get("prefer_anonymous") is not False)
+        self.require_anonymous.set(d.get("require_anonymous") is True)
 
     def set_running(self, running):
         self.start_btn.configure(state="disabled" if running else "normal")
@@ -279,6 +287,8 @@ class App:
         bot.IMAGE_FILENAMES = list(self.images)
         bot.PER_POST_DELAY_RANGE = (dmin, dmax)
         bot.LOOP_POSTING = self.loop.get()
+        bot.PREFER_ANONYMOUS = self.prefer_anonymous.get()
+        bot.REQUIRE_ANONYMOUS = self.require_anonymous.get()
         bot.BATCH_DELAY_SECONDS = batch
         bot.AUTO_ADD_GROUPS = False
 

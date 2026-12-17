@@ -203,19 +203,37 @@ LOOP_POSTING = True                # Jika True, akan ulang terus setelah menyele
 BATCH_DELAY_SECONDS = 120         # Jeda setelah selesai semua grup (default 2 menit)
 PER_POST_DELAY_RANGE = (10, 25)   # Jeda acak antar post per grup (detik)
 AUTO_ADD_GROUPS = False           # Jika True, ambil grup dari halaman akun dan tambahkan ke groups.json
+PREFER_ANONYMOUS = True           # Utamakan posting anonim bila grup menyediakannya
+REQUIRE_ANONYMOUS = False         # Jika True, grup tanpa opsi anonim dilewati (tidak posting biasa)
 SUGGESTED_SAFE_MINUTES = 15      # Rekomendasi aman (estimasi), gunakan 15-30 menit untuk mengurangi risiko
 # ===============================================
+
+ANONYMOUS_LABEL_RE = re.compile(
+    r"anonim|anonymous|post anonymously|posting secara anonim", re.IGNORECASE)
+
+
+def is_anonymous_label(text):
+    """True bila teks label/tombol menunjukkan opsi posting anonim."""
+    return bool(ANONYMOUS_LABEL_RE.search(str(text or "")))
+
 
 class FacebookGroupSpam:
     def __init__(self) -> None:
         print("[*] Memulai Playwright...")
         self.playwright = sync_playwright().start()
         try:
-            self.browser = self.playwright.chromium.launch(
-                headless=False,
-                channel='chrome',
-                args=['--start-maximized', '--disable-notifications']
-            )
+            # Di VPS tidak ada layar: AUTOPOST_HEADLESS=1 dan
+            # AUTOPOST_BROWSER_CHANNEL dikosongkan agar memakai Chromium
+            # bawaan Playwright. Di Mac bawaan tetap Chrome terlihat.
+            headless = os.environ.get("AUTOPOST_HEADLESS", "").strip() in ("1", "true", "yes")
+            channel = os.environ.get("AUTOPOST_BROWSER_CHANNEL", "chrome").strip()
+            launch_kwargs = {
+                "headless": headless,
+                "args": ['--start-maximized', '--disable-notifications', '--no-sandbox'],
+            }
+            if channel:
+                launch_kwargs["channel"] = channel
+            self.browser = self.playwright.chromium.launch(**launch_kwargs)
         except Exception:
             self.playwright.stop()
             raise
@@ -411,6 +429,109 @@ class FacebookGroupSpam:
             print('\n[!] Dihentikan oleh pengguna (KeyboardInterrupt).')
             return
 
+    @staticmethod
+    def _anonymous_already_on(element):
+        for attr in ("aria-checked", "aria-pressed"):
+            try:
+                if element.get_attribute(attr) == "true":
+                    return True
+            except Exception:
+                pass
+        return False
+
+    def _click_anonymous_candidate(self, candidate):
+        """Klik satu kandidat opsi anonim; True bila mode anonim aktif."""
+        try:
+            if not candidate.is_visible():
+                return False
+        except Exception:
+            return False
+        if self._anonymous_already_on(candidate):
+            return True
+        try:
+            candidate.click(timeout=5000)
+        except Exception:
+            return False
+        wait(2)
+        # Kadang muncul dialog konfirmasi anonim; setujui bila ada.
+        page = candidate.page
+        for label in ("Posting anonim", "Post anonymously", "Lanjutkan",
+                      "Continue", "Konfirmasi", "Confirm"):
+            try:
+                btn = page.locator("div[role='dialog']").last.get_by_role(
+                    "button", name=re.compile(rf"^{label}$", re.IGNORECASE)).first
+                if btn.is_visible():
+                    btn.click(timeout=5000)
+                    wait(2)
+                    break
+            except Exception:
+                continue
+        if self._anonymous_already_on(candidate):
+            return True
+        # Verifikasi dari teks dialog: identitas berubah jadi anonim.
+        try:
+            dialog_text = page.locator("div[role='dialog']").last.inner_text(timeout=3000)
+        except Exception:
+            dialog_text = ""
+        return bool(re.search(
+            r"peserta anonim|anonymous participant|posting anonim|anonymous post",
+            dialog_text, re.IGNORECASE))
+
+    def enable_anonymous_posting(self, page):
+        """Aktifkan mode anonim di composer bila grup menyediakannya.
+
+        Mencari switch/checkbox/tombol berlabel anonim di dalam dialog
+        composer (Bahasa Indonesia dan Inggris). True bila anonim aktif.
+        """
+        dialog = page.locator("div[role='dialog']").last
+        candidate_groups = []
+        for role in ("switch", "checkbox", "radio", "button", "menuitem"):
+            candidate_groups.append(dialog.get_by_role(role, name=ANONYMOUS_LABEL_RE))
+        candidate_groups.append(dialog.locator(
+            "[aria-label*='anonim' i], [aria-label*='anonymous' i]"))
+        candidate_groups.append(dialog.get_by_text(ANONYMOUS_LABEL_RE))
+        for group in candidate_groups:
+            try:
+                count = min(group.count(), 10)
+            except Exception:
+                continue
+            for i in range(count):
+                if self._click_anonymous_candidate(group.nth(i)):
+                    return True
+        return False
+
+    def open_anonymous_composer(self, page):
+        """Klik tombol posting anonim di halaman grup bila ada.
+
+        Beberapa grup menampilkan tombol 'Posting anonim'/'Anonymous post'
+        di area composer sebelum dialog terbuka. True bila dialog terbuka.
+        """
+        candidates = [
+            page.get_by_role("button", name=ANONYMOUS_LABEL_RE),
+            page.locator("[aria-label*='anonim' i], [aria-label*='anonymous' i]"),
+        ]
+        for group in candidates:
+            try:
+                count = min(group.count(), 10)
+            except Exception:
+                continue
+            for i in range(count):
+                candidate = group.nth(i)
+                try:
+                    if not candidate.is_visible():
+                        continue
+                    # Jangan klik postingan anonim lama di feed grup:
+                    # tombol composer tidak berada di dalam artikel.
+                    if candidate.locator("xpath=ancestor::div[@role='article']").count() > 0:
+                        continue
+                    candidate.click(timeout=5000)
+                except Exception:
+                    continue
+                wait(3)
+                if page.locator("div[role='dialog']").count() > 0:
+                    return True
+        return False
+
     def post_to_groups(self, page, groups, image_paths_list):
         for group in groups:
             if STOP.is_set():
@@ -433,6 +554,16 @@ class FacebookGroupSpam:
                     continue
 
                 box_found = False
+                anonymous_used = False
+
+                # JURUS 0: Utamakan posting anonim bila grup menyediakannya.
+                if PREFER_ANONYMOUS or REQUIRE_ANONYMOUS:
+                    if self.open_anonymous_composer(page):
+                        box_found = True
+                        # Dialog dibuka dari tombol anonim, jadi mode anonim
+                        # sudah aktif; jangan klik toggle lagi (bisa mati).
+                        anonymous_used = True
+                        print("\t[+] Kotak tulis anonim terbuka")
 
                 # JURUS 1: Shortcut P
                 try:
@@ -466,6 +597,22 @@ class FacebookGroupSpam:
                 if not box_found:
                     print(f"\t[-] Gagal buka kotak tulis.")
                     continue
+
+                # Composer biasa terbuka: aktifkan mode anonim di dalamnya.
+                if (PREFER_ANONYMOUS or REQUIRE_ANONYMOUS) and not anonymous_used:
+                    anonymous_used = self.enable_anonymous_posting(page)
+                    if anonymous_used:
+                        print("\t[+] Mode anonim diaktifkan")
+                if REQUIRE_ANONYMOUS and not anonymous_used:
+                    print("\t⚠️ SKIP: Grup tidak menyediakan posting anonim.")
+                    try:
+                        page.keyboard.press("Escape")
+                        wait(1)
+                    except Exception:
+                        pass
+                    continue
+                if (PREFER_ANONYMOUS or REQUIRE_ANONYMOUS) and not anonymous_used:
+                    print("\t[*] Opsi anonim tidak ada di grup ini; posting biasa.")
 
                 # ISI KONTEN
                 wait(2)
@@ -556,7 +703,7 @@ class FacebookGroupSpam:
 
                 if clicked and AUTO_COMMENT_OWN_POST and COMMENT_CONTENT.strip():
                     wait(10)
-                    self.comment_on_own_post(page, target_url)
+                    self.comment_on_own_post(page, target_url, anonymous=anonymous_used)
 
                 wait(5)
                 # Jeda kecil antar post agar lebih natural
@@ -579,7 +726,29 @@ class FacebookGroupSpam:
         wait(1)
         page.keyboard.press("Enter")
 
-    def comment_on_own_post(self, page, group_url):
+    def _try_anonymous_comment(self, article):
+        """Aktifkan komentar anonim bila Facebook menawarkannya di postingan ini."""
+        for role in ("switch", "checkbox", "button"):
+            group = article.get_by_role(role, name=ANONYMOUS_LABEL_RE)
+            try:
+                count = min(group.count(), 5)
+            except Exception:
+                continue
+            for i in range(count):
+                candidate = group.nth(i)
+                try:
+                    if candidate.is_visible() and not self._anonymous_already_on(candidate):
+                        candidate.click(timeout=5000)
+                        wait(1)
+                        print("\t[+] Komentar anonim diaktifkan")
+                        return True
+                    if candidate.is_visible():
+                        return True
+                except Exception:
+                    continue
+        return False
+
+    def comment_on_own_post(self, page, group_url, anonymous=False):
         """Cari postingan yang baru dikirim (berdasarkan baris pertama teks) lalu beri 1 komentar."""
         marker = next((l.strip() for l in POST_CONTENT.splitlines() if l.strip()), "")[:40]
         if not marker:
@@ -592,6 +761,9 @@ class FacebookGroupSpam:
             if article.count() == 0:
                 print("\t[-] Postingan belum muncul (mungkin menunggu persetujuan admin). Komentar dilewati.")
                 return
+
+            if anonymous:
+                self._try_anonymous_comment(article)
 
             box_selectors = [
                 "div[aria-label='Tulis komentar'][contenteditable='true']",
