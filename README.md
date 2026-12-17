@@ -31,5 +31,10 @@ Catatan versi Playwright: versi dipin di `requirements.txt` (1.56.0) karena Play
 ## Membuat AutoPostFB.app
 Jalankan `./build_mac.sh` di Mac. Hasilnya di `dist/AutoPostFB.app`.
 
+## Online di VPS 24 jam (dashboard HP + API untuk Muse)
+Lihat [DEPLOY_VPS.md](DEPLOY_VPS.md): dashboard web berpassword di belakang
+HTTPS (Caddy), upload sesi `akun1.json`/`akun2.json`/`akun3.json`, daftar grup
+per akun, dan API `/api/run`, `/api/status`, `/api/stop` dengan API key.
+
 ## Mode terminal (lama)
 `python main.py` tetap bisa dipakai dengan mengedit konfigurasi di bagian atas `main.py`.

@@ -211,11 +211,18 @@ class FacebookGroupSpam:
         print("[*] Memulai Playwright...")
         self.playwright = sync_playwright().start()
         try:
-            self.browser = self.playwright.chromium.launch(
-                headless=False,
-                channel='chrome',
-                args=['--start-maximized', '--disable-notifications']
-            )
+            # Di VPS tidak ada layar: AUTOPOST_HEADLESS=1 dan
+            # AUTOPOST_BROWSER_CHANNEL dikosongkan agar memakai Chromium
+            # bawaan Playwright. Di Mac bawaan tetap Chrome terlihat.
+            headless = os.environ.get("AUTOPOST_HEADLESS", "").strip() in ("1", "true", "yes")
+            channel = os.environ.get("AUTOPOST_BROWSER_CHANNEL", "chrome").strip()
+            launch_kwargs = {
+                "headless": headless,
+                "args": ['--start-maximized', '--disable-notifications', '--no-sandbox'],
+            }
+            if channel:
+                launch_kwargs["channel"] = channel
+            self.browser = self.playwright.chromium.launch(**launch_kwargs)
         except Exception:
             self.playwright.stop()
             raise

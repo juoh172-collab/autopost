@@ -1,0 +1,27 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      AUTOPOST_DATA_DIR: /data
+    volumes:
+      - autopost-data:/data
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      AUTOPOST_DOMAIN: ${AUTOPOST_DOMAIN:?Isi AUTOPOST_DOMAIN di file .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+volumes:
+  autopost-data:
+  caddy-data:
+  caddy-config:
