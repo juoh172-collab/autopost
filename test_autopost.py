@@ -58,6 +58,16 @@ class GroupParsingTest(unittest.TestCase):
         ])
         self.assertEqual([g["username"] for g in groups], ["111", "222", "444"])
 
+    def test_share_links(self):
+        target = bot.parse_group_target("https://www.facebook.com/share/g/1ADAoYg6BF/")
+        self.assertEqual(target["url"], "https://www.facebook.com/share/g/1ADAoYg6BF/")
+        groups = bot.normalize_groups([
+            "https://www.facebook.com/share/g/1ADAoYg6BF/",
+            "https://www.facebook.com/share/g/1ADAoYg6BF/",
+            "https://www.facebook.com/share/g/1QSAsQuANG/",
+        ])
+        self.assertEqual(len(groups), 2)
+
     def test_normalize_groups_rejects_non_list(self):
         with self.assertRaises(ValueError):
             bot.normalize_groups({"url": "111"})

@@ -67,6 +67,27 @@ def extract_group_id(raw_url):
     return candidate if re.fullmatch(r"[A-Za-z0-9._-]+", candidate) else ""
 
 
+def parse_group_target(raw_url):
+    """Kembalikan dict {url, username} untuk link grup, atau None bila tidak valid.
+
+    Mendukung link biasa (facebook.com/groups/<id>) dan link share
+    (facebook.com/share/g/<kode>). Link share adalah link pendek yang
+    me-redirect ke halaman grup, jadi URL-nya dipakai apa adanya dan
+    browser yang mengikuti redirect-nya.
+    """
+    if not isinstance(raw_url, str):
+        return None
+    raw = raw_url.strip()
+    share = re.search(r"facebook\.com/share/g/([A-Za-z0-9]+)", raw)
+    if share:
+        code = share.group(1)
+        return {"url": f"https://www.facebook.com/share/g/{code}/", "username": f"share:{code}"}
+    group_id = extract_group_id(raw)
+    if not group_id:
+        return None
+    return {"url": f"https://web.facebook.com/groups/{group_id}/", "username": group_id}
+
+
 def normalize_groups(groups):
     """Validasi daftar grup, terima dict/str, dan buang duplikat."""
     if not isinstance(groups, list):
@@ -80,15 +101,15 @@ def normalize_groups(groups):
         else:
             print(f"[-] Entri grup tidak valid, dilewati: {entry!r}")
             continue
-        group_id = extract_group_id(raw)
-        if not group_id:
+        target = parse_group_target(raw)
+        if not target:
             print(f"[-] Link grup tidak valid, dilewati: {raw!r}")
             continue
-        if group_id in seen:
-            print(f"[-] Grup duplikat, dilewati: {group_id}")
+        if target["username"] in seen:
+            print(f"[-] Grup duplikat, dilewati: {target['username']}")
             continue
-        seen.add(group_id)
-        normalized.append({"url": f"https://web.facebook.com/groups/{group_id}/", "username": group_id})
+        seen.add(target["username"])
+        normalized.append(target)
     return normalized
 
 
@@ -303,14 +324,12 @@ class FacebookGroupSpam:
             if STOP.is_set():
                 print("[!] Dihentikan.")
                 return
-            raw_url = group.get('username') or group.get('url') or '' if isinstance(group, dict) else group
-            group_id = extract_group_id(raw_url)
-            if not group_id:
+            raw_url = group.get('url') or group.get('username') or '' if isinstance(group, dict) else group
+            target = parse_group_target(raw_url)
+            if not target:
                 print(f"[-] Link tidak valid: {raw_url}")
                 continue
-
-            # URL POLOS (User Request)
-            target_url = f"https://web.facebook.com/groups/{group_id}/"
+            target_url = target["url"]
 
             print(f"\n[*] Membuka: {target_url}")
             try:
