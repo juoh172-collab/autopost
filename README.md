@@ -36,8 +36,9 @@ Secara bawaan aplikasi **mengutamakan posting anonim**: bila grup menyediakan
 tombol/switch "Posting anonim" (atau "Anonymous post"), mode itu diaktifkan
 sebelum teks diisi. Bila grup tidak menyediakannya, aplikasi lanjut posting
 biasa dan mencatatnya di Log. Centang **Wajib anonim** di GUI/dashboard bila
-grup tanpa opsi anonim harus dilewati. Komentar otomatis dilewati pada
-postingan anonim agar nama asli tidak muncul. Perhatikan: postingan anonim
+grup tanpa opsi anonim harus dilewati. Komentar otomatis tetap dikirim
+pada postingan anonim, dan aplikasi mencoba mengaktifkan komentar anonim
+bila Facebook menawarkannya di postingan tersebut. Perhatikan: postingan anonim
 sering menunggu persetujuan admin grup, dan admin tetap bisa melihat identitas
 pengirimnya.
 

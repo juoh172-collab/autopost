@@ -702,13 +702,8 @@ class FacebookGroupSpam:
                     print("\t[-] Tombol Posting tidak ditemukan; posting dibatalkan.")
 
                 if clicked and AUTO_COMMENT_OWN_POST and COMMENT_CONTENT.strip():
-                    if anonymous_used:
-                        # Komentar bisa menampilkan nama asli dan membatalkan
-                        # anonimitas postingan, jadi lewati untuk post anonim.
-                        print("\t[*] Komentar otomatis dilewati agar postingan tetap anonim.")
-                    else:
-                        wait(10)
-                        self.comment_on_own_post(page, target_url)
+                    wait(10)
+                    self.comment_on_own_post(page, target_url, anonymous=anonymous_used)
 
                 wait(5)
                 # Jeda kecil antar post agar lebih natural
@@ -731,7 +726,29 @@ class FacebookGroupSpam:
         wait(1)
         page.keyboard.press("Enter")
 
-    def comment_on_own_post(self, page, group_url):
+    def _try_anonymous_comment(self, article):
+        """Aktifkan komentar anonim bila Facebook menawarkannya di postingan ini."""
+        for role in ("switch", "checkbox", "button"):
+            group = article.get_by_role(role, name=ANONYMOUS_LABEL_RE)
+            try:
+                count = min(group.count(), 5)
+            except Exception:
+                continue
+            for i in range(count):
+                candidate = group.nth(i)
+                try:
+                    if candidate.is_visible() and not self._anonymous_already_on(candidate):
+                        candidate.click(timeout=5000)
+                        wait(1)
+                        print("\t[+] Komentar anonim diaktifkan")
+                        return True
+                    if candidate.is_visible():
+                        return True
+                except Exception:
+                    continue
+        return False
+
+    def comment_on_own_post(self, page, group_url, anonymous=False):
         """Cari postingan yang baru dikirim (berdasarkan baris pertama teks) lalu beri 1 komentar."""
         marker = next((l.strip() for l in POST_CONTENT.splitlines() if l.strip()), "")[:40]
         if not marker:
@@ -744,6 +761,9 @@ class FacebookGroupSpam:
             if article.count() == 0:
                 print("\t[-] Postingan belum muncul (mungkin menunggu persetujuan admin). Komentar dilewati.")
                 return
+
+            if anonymous:
+                self._try_anonymous_comment(article)
 
             box_selectors = [
                 "div[aria-label='Tulis komentar'][contenteditable='true']",
