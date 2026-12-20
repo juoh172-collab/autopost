@@ -184,6 +184,15 @@ class PhotoLabelTest(unittest.TestCase):
             self.assertFalse(bot.is_photo_label(label), label)
 
 
+class AnonymousIntroLabelTest(unittest.TestCase):
+    def test_intro_labels(self):
+        for label in ("Buat Postingan Anonim", "Create anonymous post",
+                      "Lanjutkan", "Continue"):
+            self.assertTrue(bot.is_anonymous_intro_label(label), label)
+        for label in ("Tutup", "Batalkan", "Posting", ""):
+            self.assertFalse(bot.is_anonymous_intro_label(label), label)
+
+
 class FacebookBasesTest(unittest.TestCase):
     def test_default_www_then_web(self):
         old = os.environ.pop("AUTOPOST_FACEBOOK_BASE", None)
