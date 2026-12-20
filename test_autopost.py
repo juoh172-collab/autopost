@@ -193,6 +193,15 @@ class AnonymousIntroLabelTest(unittest.TestCase):
             self.assertFalse(bot.is_anonymous_intro_label(label), label)
 
 
+class ComposerDialogLabelTest(unittest.TestCase):
+    def test_labels(self):
+        for label in ("Buat postingan", "Create post", "Tutup dialog komposer",
+                      "Buat Postingan Anonim"):
+            self.assertTrue(bot.is_composer_dialog_label(label), label)
+        for label in ("Notifikasi", "Notifications", "Messenger", ""):
+            self.assertFalse(bot.is_composer_dialog_label(label), label)
+
+
 class FacebookBasesTest(unittest.TestCase):
     def test_default_www_then_web(self):
         old = os.environ.pop("AUTOPOST_FACEBOOK_BASE", None)
