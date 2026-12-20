@@ -54,13 +54,52 @@ def card(parent, title):
     return body
 
 
+class DarkButton(tk.Label):
+    """Tombol dari Label: tombol Tkinter bawaan macOS (Aqua) mengabaikan
+    warna latar, sehingga tombol putih dengan teks putih tidak terbaca
+    (terbukti dari screenshot pengguna 2026-12-20). Label menghormati
+    warna tema biru-hitam."""
+
+    def __init__(self, parent, text, command, primary=False, active=False):
+        self._command = command
+        self._enabled = True
+        self._primary = primary
+        self._active = active
+        super().__init__(
+            parent, text=text, font=FONT_BOLD if (primary or active) else FONT,
+            padx=12, pady=5, cursor="hand2",
+            highlightbackground=BORDER, highlightthickness=1)
+        self._paint()
+        self.bind("<Button-1>", self._click)
+        self.bind("<Enter>", lambda e: self._paint(hover=True))
+        self.bind("<Leave>", lambda e: self._paint())
+
+    def _paint(self, hover=False):
+        if not self._enabled:
+            bg, fg = "#101827", "#5b718f"
+        elif self._primary or self._active:
+            bg, fg = ("#2f9bff" if hover else BLUE), "#ffffff"
+        else:
+            bg, fg = ("#12325e" if hover else "#0b1a30"), TEXT
+        super().configure(bg=bg, fg=fg)
+
+    def _click(self, _event):
+        if self._enabled and self._command:
+            self._command()
+
+    def configure(self, **kw):
+        state = kw.pop("state", None)
+        if state is not None:
+            self._enabled = state != "disabled"
+            self._paint()
+        if kw:
+            super().configure(**kw)
+
+    config = configure
+
+
 def button(parent, text, command, primary=False):
-    return tk.Button(
-        parent, text=text, command=command, font=FONT_BOLD if primary else FONT,
-        bg=BLUE if primary else "#0b1a30", fg="#ffffff" if primary else TEXT,
-        activebackground="#2f9bff", activeforeground="#ffffff",
-        highlightbackground=BORDER, relief="flat", padx=10, pady=4,
-        cursor="hand2")
+    return DarkButton(parent, text, command, primary=primary)
 
 
 def entry(parent, variable, width=20):
@@ -340,14 +379,8 @@ class App:
             self.active_tab = tabs[0] if tabs else None
         for tab in tabs:
             active = tab == self.active_tab
-            btn = tk.Button(
-                self.tabs_frame, text=tab, font=FONT_BOLD if active else FONT,
-                bg=BLUE if active else "#0b1a30",
-                fg="#ffffff" if active else TEXT,
-                activebackground="#2f9bff", activeforeground="#ffffff",
-                highlightbackground=BORDER, relief="flat", padx=12, pady=4,
-                cursor="hand2",
-                command=lambda t=tab: self.switch_tab(t))
+            btn = DarkButton(self.tabs_frame, tab,
+                             lambda t=tab: self.switch_tab(t), active=active)
             btn.pack(side="left", padx=(0, 6), pady=2)
 
     def switch_tab(self, tab):
