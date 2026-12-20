@@ -327,5 +327,55 @@ class GroupParsingTest(unittest.TestCase):
             bot.normalize_groups({"url": "111"})
 
 
+class PendingCommentsTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "pending_comments.json")
+
+    def test_add_load_dedup_remove_clear(self):
+        entry = bot.add_pending_comment(
+            "akun1.json", "https://www.facebook.com/groups/111/",
+            "Grup Uji", "Halo", "Komentar saya", anonymous=True, path=self.path)
+        again = bot.add_pending_comment(
+            "akun1.json", "https://www.facebook.com/groups/111/",
+            "Grup Uji", "Halo", "Komentar saya", anonymous=True, path=self.path)
+        self.assertEqual(entry["id"], again["id"])
+        loaded = bot.load_pending_comments(self.path)
+        self.assertEqual(len(loaded), 1)
+        self.assertTrue(loaded[0]["anonymous"])
+        self.assertIn("akun1.json", bot.format_pending_line(loaded[0]))
+        self.assertEqual(bot.remove_pending_comment(entry["id"], self.path), [])
+        bot.add_pending_comment("akun2.json", "https://www.facebook.com/groups/222/",
+                                "", "Halo", "Komentar", path=self.path)
+        self.assertEqual(bot.clear_pending_comments(self.path), [])
+
+    def test_prune_after_three_days(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime(2026, 12, 20, tzinfo=timezone.utc)
+        old = {"id": "old", "account": "akun1.json", "group_url": "x",
+               "comment": "c", "posted_at": (now - timedelta(days=4)).isoformat()}
+        fresh = {"id": "fresh", "account": "akun1.json", "group_url": "x",
+                 "comment": "c", "posted_at": (now - timedelta(days=2)).isoformat()}
+        kept, dropped = bot.prune_pending_comments([old, fresh], now=now)
+        self.assertEqual([e["id"] for e in kept], ["fresh"])
+        self.assertEqual([e["id"] for e in dropped], ["old"])
+
+    def test_broken_file_is_empty_queue(self):
+        with open(self.path, "w") as f:
+            f.write("bukan json")
+        self.assertEqual(bot.load_pending_comments(self.path), [])
+
+
+class ArticleAgeTest(unittest.TestCase):
+    def test_relative_times(self):
+        self.assertEqual(bot.parse_article_age_minutes("Peserta anonim · Baru saja"), 0)
+        self.assertEqual(bot.parse_article_age_minutes("5 mnt"), 5)
+        self.assertEqual(bot.parse_article_age_minutes("2 jam"), 120)
+        self.assertEqual(bot.parse_article_age_minutes("Kemarin"), 1440)
+        self.assertEqual(bot.parse_article_age_minutes("3 hari"), 4320)
+        self.assertIsNone(bot.parse_article_age_minutes("tidak ada waktu"))
+
+
 if __name__ == "__main__":
     unittest.main()

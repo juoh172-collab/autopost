@@ -3,7 +3,8 @@ import time
 import os
 import re
 from playwright.sync_api import sync_playwright
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+import uuid
 import math
 import random
 import threading
@@ -255,6 +256,8 @@ AUTO_ADD_GROUPS = False           # Jika True, ambil grup dari halaman akun dan 
 PREFER_ANONYMOUS = True           # Utamakan posting anonim bila grup menyediakannya
 REQUIRE_ANONYMOUS = False         # Jika True, grup tanpa opsi anonim dilewati (tidak posting biasa)
 SUGGESTED_SAFE_MINUTES = 15      # Rekomendasi aman (estimasi), gunakan 15-30 menit untuk mengurangi risiko
+PENDING_COMMENTS_FILE = os.environ.get("AUTOPOST_PENDING_FILE", "pending_comments.json")
+PENDING_MAX_AGE_DAYS = 3          # Antrean komentar pending dibuang setelah 3 hari
 # ===============================================
 
 ANONYMOUS_LABEL_RE = re.compile(
@@ -417,6 +420,151 @@ def facebook_bases():
     if forced:
         return [forced]
     return ["https://www.facebook.com", "https://web.facebook.com"]
+
+
+
+# ================= ANTREAN KOMENTAR PENDING =================
+# Postingan yang menunggu persetujuan admin belum bisa dikomentari.
+# Komentarnya dicatat ke file antrean, lalu dicek lagi tiap batch
+# dijalankan atau lewat tombol manual di GUI. Catatan lebih dari
+# PENDING_MAX_AGE_DAYS dibuang (dianggap ditolak admin).
+
+def pending_comments_path(path=None):
+    return path or PENDING_COMMENTS_FILE
+
+
+def _parse_posted_at(value):
+    try:
+        dt = datetime.fromisoformat(str(value))
+    except Exception:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def load_pending_comments(path=None):
+    """Baca antrean; file rusak/kosong dianggap antrean kosong."""
+    path = pending_comments_path(path)
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    entries = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        if not item.get("account") or not item.get("group_url") or not item.get("comment"):
+            continue
+        item.setdefault("id", uuid.uuid4().hex)
+        item.setdefault("group_name", "")
+        item.setdefault("marker", "")
+        item.setdefault("anonymous", False)
+        item.setdefault("posted_at", datetime.now(timezone.utc).isoformat())
+        entries.append(item)
+    return entries
+
+
+def save_pending_comments(entries, path=None):
+    path = pending_comments_path(path)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(entries, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def prune_pending_comments(entries, now=None, max_age_days=None):
+    """Pisahkan antrean yang masih berlaku dan yang kedaluwarsa."""
+    now = now or datetime.now(timezone.utc)
+    limit = timedelta(days=PENDING_MAX_AGE_DAYS if max_age_days is None else max_age_days)
+    kept, dropped = [], []
+    for entry in entries:
+        posted = _parse_posted_at(entry.get("posted_at"))
+        if posted is not None and now - posted > limit:
+            dropped.append(entry)
+        else:
+            kept.append(entry)
+    return kept, dropped
+
+
+def add_pending_comment(account, group_url, group_name, marker, comment,
+                        anonymous=False, posted_at=None, path=None):
+    """Tambahkan satu komentar ke antrean; duplikat persis tidak digandakan."""
+    entries = load_pending_comments(path)
+    entries, _ = prune_pending_comments(entries)
+    for entry in entries:
+        if (entry.get("account") == account
+                and entry.get("group_url") == group_url
+                and entry.get("marker") == marker
+                and entry.get("comment") == comment):
+            return entry
+    entry = {
+        "id": uuid.uuid4().hex,
+        "account": account,
+        "group_url": group_url,
+        "group_name": group_name or "",
+        "marker": marker,
+        "comment": comment,
+        "anonymous": bool(anonymous),
+        "posted_at": (posted_at or datetime.now(timezone.utc)).isoformat()
+        if isinstance(posted_at, datetime) or posted_at is None else str(posted_at),
+    }
+    entries.append(entry)
+    save_pending_comments(entries, path)
+    return entry
+
+
+def remove_pending_comment(entry_id, path=None):
+    entries = [e for e in load_pending_comments(path) if e.get("id") != entry_id]
+    save_pending_comments(entries, path)
+    return entries
+
+
+def clear_pending_comments(path=None):
+    save_pending_comments([], path)
+    return []
+
+
+def format_pending_line(entry):
+    """Satu baris daftar pending untuk GUI/Log."""
+    posted = _parse_posted_at(entry.get("posted_at"))
+    when = posted.astimezone().strftime("%d-%m %H:%M") if posted else "?"
+    group = entry.get("group_name") or entry.get("group_url") or "?"
+    anon = " (anonim)" if entry.get("anonymous") else ""
+    return f"{entry.get('account', '?')} | {group}{anon} | sejak {when}"
+
+
+def parse_article_age_minutes(text):
+    """Perkiraan umur postingan dari teks waktu relatif Facebook.
+
+    Mengembalikan menit, atau None bila tidak dikenali. Dipakai sebagai
+    pengaman agar komentar tidak menempel ke postingan lama berteks sama.
+    """
+    t = " ".join(str(text or "").lower().split())
+    if not t:
+        return None
+    if "baru saja" in t or "just now" in t:
+        return 0
+    m = re.search(r"(\d+)\s*(mnt|menit|min|m)\b", t)
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(\d+)\s*(jam|hr|h)\b", t)
+    if m:
+        return int(m.group(1)) * 60
+    if "kemarin" in t or "yesterday" in t:
+        return 24 * 60
+    m = re.search(r"(\d+)\s*(hari|d)\b", t)
+    if m:
+        return int(m.group(1)) * 24 * 60
+    m = re.search(r"(\d+)\s*(mgg|minggu|w)\b", t)
+    if m:
+        return int(m.group(1)) * 7 * 24 * 60
+    return None
 
 
 class FacebookGroupSpam:
@@ -643,7 +791,11 @@ class FacebookGroupSpam:
                                 print(f"[-] Gagal auto-add grup: {e}")
 
                         any_account_ran = True
-                        self.post_to_groups(page, account_groups, valid_image_paths)
+                        # Komentar pending dari batch sebelumnya dicek dulu:
+                        # postingan yang sudah di-acc admin dikomentari sekarang.
+                        self.check_pending_comments(page, account_file)
+                        self.post_to_groups(page, account_groups, valid_image_paths,
+                                            account_file=account_file)
                     except Exception as e:
                         print(f"[-] Error Akun Fatal: {e}")
                     finally:
@@ -791,7 +943,7 @@ class FacebookGroupSpam:
                     return True
         return False
 
-    def post_to_groups(self, page, groups, image_paths_list):
+    def post_to_groups(self, page, groups, image_paths_list, account_file=None):
         for group in groups:
             if STOP.is_set():
                 print("[!] Dihentikan.")
@@ -1021,7 +1173,18 @@ class FacebookGroupSpam:
 
                 if clicked and AUTO_COMMENT_OWN_POST and COMMENT_CONTENT.strip():
                     wait(10)
-                    self.comment_on_own_post(page, target_url, anonymous=anonymous_used)
+                    status = self.comment_on_own_post(
+                        page, target_url, anonymous=anonymous_used)
+                    if status in ("not_found", "no_box") and account_file:
+                        marker = next((l.strip() for l in POST_CONTENT.splitlines()
+                                       if l.strip()), "")[:40]
+                        add_pending_comment(
+                            account_file, target_url,
+                            group.get("name", "") if isinstance(group, dict) else "",
+                            marker, COMMENT_CONTENT.strip(),
+                            anonymous=anonymous_used)
+                        print("\t[*] Komentar masuk antrean pending "
+                              "(menunggu persetujuan admin).")
 
                 wait(5)
                 # Jeda kecil antar post agar lebih natural
@@ -1034,8 +1197,9 @@ class FacebookGroupSpam:
                 continue
 
     @staticmethod
-    def _type_comment(page):
-        lines = COMMENT_CONTENT.splitlines() or [COMMENT_CONTENT]
+    def _type_comment(page, comment_text=None):
+        text = COMMENT_CONTENT if comment_text is None else comment_text
+        lines = text.splitlines() or [text]
         for i, line in enumerate(lines):
             if i:
                 page.keyboard.press("Shift+Enter")
@@ -1066,19 +1230,59 @@ class FacebookGroupSpam:
                     continue
         return False
 
-    def comment_on_own_post(self, page, group_url, anonymous=False):
-        """Cari postingan yang baru dikirim (berdasarkan baris pertama teks) lalu beri 1 komentar."""
-        marker = next((l.strip() for l in POST_CONTENT.splitlines() if l.strip()), "")[:40]
-        if not marker:
-            return
+    def comment_on_own_post(self, page, group_url, anonymous=False,
+                            marker=None, comment_text=None, posted_at=None):
+        """Cari postingan sendiri lalu beri 1 komentar.
+
+        Mengembalikan status: "sent", "already" (komentar sama sudah ada),
+        "not_found" (postingan belum muncul), "no_box", atau "error".
+        Pengaman teks sama: postingan yang jauh lebih tua dari waktu
+        posting yang dicatat dilewati, dan komentar dobel tidak dikirim.
+        """
+        marker = marker or next(
+            (l.strip() for l in POST_CONTENT.splitlines() if l.strip()), "")[:40]
+        comment_text = COMMENT_CONTENT if comment_text is None else comment_text
+        if not marker or not str(comment_text).strip():
+            return "error"
+        comment_marker = next(
+            (l.strip() for l in str(comment_text).splitlines() if l.strip()), "")[:40]
+        posted_dt = _parse_posted_at(posted_at) if posted_at else None
         try:
             self.goto_facebook_url(page, group_url)
             wait(6)
 
-            article = page.locator("div[role='article']").filter(has_text=marker).first
-            if article.count() == 0:
-                print("\t[-] Postingan belum muncul (mungkin menunggu persetujuan admin). Komentar dilewati.")
-                return
+            article = None
+            for scroll in range(6):
+                candidates = page.locator("div[role='article']").filter(has_text=marker)
+                for i in range(candidates.count()):
+                    cand = candidates.nth(i)
+                    try:
+                        text = cand.inner_text(timeout=3000)
+                    except Exception:
+                        continue
+                    if comment_marker and comment_marker in text:
+                        print("\t[*] Komentar yang sama sudah ada; tidak dikirim dobel.")
+                        return "already"
+                    if posted_dt is not None:
+                        age = parse_article_age_minutes(text)
+                        elapsed = (datetime.now(timezone.utc) - posted_dt).total_seconds() / 60
+                        # Toleransi 60 menit: waktu relatif Facebook kasar dan
+                        # persetujuan admin bisa membuat postingan tampak baru.
+                        if age is not None and age > elapsed + 60:
+                            continue
+                    article = cand
+                    break
+                if article is not None:
+                    break
+                try:
+                    page.mouse.wheel(0, 4000)
+                except Exception:
+                    page.keyboard.press("End")
+                wait(2)
+
+            if article is None:
+                print("\t[-] Postingan belum muncul (mungkin menunggu persetujuan admin).")
+                return "not_found"
 
             if anonymous:
                 self._try_anonymous_comment(article)
@@ -1089,33 +1293,59 @@ class FacebookGroupSpam:
                 "div[aria-label^='Komentari'][contenteditable='true']",
                 "div[aria-label^='Comment as'][contenteditable='true']",
             ]
-            for sel in box_selectors:
-                box = article.locator(sel).first
-                if box.count() > 0:
-                    box.click()
-                    self._type_comment(page)
-                    print("\t[+] Komentar penjelasan terkirim.")
-                    wait(3)
-                    return
-
-            # Jika kotak komentar belum terlihat, klik tombol Komentar dulu
-            for label in ("Komentari", "Comment"):
-                btn = article.locator(f"div[role='button'][aria-label='{label}']").first
-                if btn.count() > 0:
-                    btn.click()
-                    wait(2)
-                    break
-            for sel in box_selectors:
-                box = article.locator(sel).first
-                if box.count() > 0:
-                    box.click()
-                    self._type_comment(page)
-                    print("\t[+] Komentar penjelasan terkirim.")
-                    wait(3)
-                    return
+            for attempt in (1, 2):
+                for sel in box_selectors:
+                    box = article.locator(sel).first
+                    if box.count() > 0:
+                        box.click()
+                        self._type_comment(page, comment_text)
+                        print("\t[+] Komentar penjelasan terkirim.")
+                        wait(3)
+                        return "sent"
+                if attempt == 1:
+                    for label in ("Komentari", "Comment"):
+                        btn = article.locator(
+                            f"div[role='button'][aria-label='{label}']").first
+                        if btn.count() > 0:
+                            btn.click()
+                            wait(2)
+                            break
             print("\t[-] Kotak komentar tidak ditemukan.")
+            return "no_box"
         except Exception as e:
             print(f"\t[-] Gagal komentar: {e}")
+            return "error"
+
+    def check_pending_comments(self, page, account_file):
+        """Cek antrean komentar pending milik satu akun di halaman terbuka."""
+        entries = load_pending_comments()
+        entries, dropped = prune_pending_comments(entries)
+        for entry in dropped:
+            print(f"\t[*] Antrean komentar dibuang (lebih dari "
+                  f"{PENDING_MAX_AGE_DAYS} hari): {format_pending_line(entry)}")
+        if dropped:
+            save_pending_comments(entries)
+        mine = [e for e in entries if e.get("account") == account_file]
+        if not mine:
+            return 0
+        print(f"\t[*] Mengecek {len(mine)} komentar pending untuk {account_file}...")
+        done = 0
+        for entry in mine:
+            if STOP.is_set():
+                break
+            print(f"\t[*] Pending: {format_pending_line(entry)}")
+            status = self.comment_on_own_post(
+                page, entry["group_url"], anonymous=bool(entry.get("anonymous")),
+                marker=entry.get("marker"), comment_text=entry.get("comment"),
+                posted_at=entry.get("posted_at"))
+            if status in ("sent", "already"):
+                remove_pending_comment(entry["id"])
+                done += 1
+                print("\t[+] Antrean komentar selesai dan dihapus dari daftar pending.")
+            else:
+                print("\t[*] Masih pending; akan dicek lagi pada batch berikutnya.")
+            wait(3)
+        return done
 
     def _collect_group_links(self, page, path, limit=100, max_scrolls=12):
         """Buka halaman daftar/pencarian grup, scroll, kumpulkan link grup."""
@@ -1199,6 +1429,38 @@ def _open_account_page(account_file):
     except Exception:
         bot.close()
         raise
+
+
+def check_pending_comments(accounts):
+    """Cek antrean komentar pending untuk akun-akun ini (tombol manual GUI).
+
+    Mengembalikan jumlah komentar yang selesai dikirim/sudah ada.
+    """
+    entries, dropped = prune_pending_comments(load_pending_comments())
+    for entry in dropped:
+        print(f"[*] Antrean komentar dibuang (lebih dari "
+              f"{PENDING_MAX_AGE_DAYS} hari): {format_pending_line(entry)}")
+    if dropped:
+        save_pending_comments(entries)
+    if not entries:
+        print("[*] Tidak ada komentar pending.")
+        return 0
+    total = 0
+    for account in accounts:
+        if STOP.is_set():
+            break
+        if not any(e.get("account") == account for e in entries):
+            continue
+        bot, context, page = _open_account_page(account)
+        try:
+            total += bot.check_pending_comments(page, account)
+        finally:
+            context.close()
+            bot.close()
+    remaining = load_pending_comments()
+    print(f"[*] Selesai cek komentar pending: {total} selesai, "
+          f"{len(remaining)} masih pending.")
+    return total
 
 
 def discover_groups(account_file, mode="joined", keyword="", limit=100):
