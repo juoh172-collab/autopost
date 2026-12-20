@@ -916,6 +916,7 @@ class FacebookGroupSpam:
                     "//div[@role='dialog']//div[@aria-label='Posting']",
                     "//div[@role='dialog']//div[@aria-label='Post']",
                     "//div[@role='dialog']//div[@aria-label='Kirim']",
+                    "//div[@role='dialog']//span[text()='Posting']",
                     "//div[@role='dialog']//span[text()='Kirim']",
                     "//div[@role='dialog']//span[text()='Post']"
                 ]
