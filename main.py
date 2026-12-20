@@ -423,6 +423,16 @@ PHOTO_LABEL_RE = re.compile(
     r"foto|photo|gambar|image|media|video", re.I)
 
 
+ANONYMOUS_INTRO_RE = re.compile(
+    r"buat postingan anonim|create anonymous post|posting anonim|"
+    r"post anonymously|lanjutkan|continue|mulai|get started", re.I)
+
+
+def is_anonymous_intro_label(text):
+    """Tombol pembuka composer asli dari dialog pengantar anonim."""
+    return bool(ANONYMOUS_INTRO_RE.search(str(text or "")))
+
+
 def is_photo_label(text):
     """True bila label tombol composer adalah tombol tambah foto/video."""
     return bool(PHOTO_LABEL_RE.search(str(text or "")))
@@ -797,6 +807,52 @@ class FacebookGroupSpam:
         except Exception:
             return False
 
+    def ensure_composer_ready(self, page):
+        """Lewati dialog pengantar anonim sampai kotak tulis asli muncul.
+
+        Dialog pertama tombol anonim hanya berisi Tutup / Buat Postingan
+        Anonim / Batalkan; composer asli baru terbuka setelah tombol itu
+        diklik. Tanpa langkah ini upload foto selalu gagal karena memang
+        belum ada tombol foto.
+        """
+        for _ in range(4):
+            dialog = page.locator("div[role='dialog']").last
+            try:
+                if dialog.locator("div[contenteditable='true']").count() > 0:
+                    return True
+            except Exception:
+                pass
+            clicked = False
+            candidates = dialog.locator("[role='button'], button")
+            try:
+                total = candidates.count()
+            except Exception:
+                total = 0
+            for i in range(total):
+                candidate = candidates.nth(i)
+                try:
+                    label = candidate.get_attribute("aria-label") or ""
+                    if not label:
+                        label = candidate.inner_text(timeout=1000)
+                    if not is_anonymous_intro_label(label):
+                        continue
+                    if not candidate.is_visible():
+                        continue
+                    print(f"\t[*] Dialog pengantar anonim: klik '{label.strip()}'")
+                    candidate.click(timeout=5000)
+                    clicked = True
+                    break
+                except Exception:
+                    continue
+            if not clicked:
+                return False
+            wait(3)
+        dialog = page.locator("div[role='dialog']").last
+        try:
+            return dialog.locator("div[contenteditable='true']").count() > 0
+        except Exception:
+            return False
+
     def upload_photos(self, page, image_paths_list):
         """Pasang foto ke composer yang sedang terbuka; True bila terverifikasi.
 
@@ -819,7 +875,7 @@ class FacebookGroupSpam:
 
         # Cara 1: tombol foto/video di dalam dialog.
         candidates = dialog.locator(
-            "[role='button'][aria-label], [role='menuitem'][aria-label]")
+            "[role='button'], [role='menuitem'], button")
         labels = []
         try:
             count = candidates.count()
@@ -829,6 +885,11 @@ class FacebookGroupSpam:
             candidate = candidates.nth(i)
             try:
                 label = candidate.get_attribute("aria-label") or ""
+                if not label:
+                    try:
+                        label = " ".join(candidate.inner_text(timeout=1000).split())
+                    except Exception:
+                        label = ""
                 labels.append(label)
                 if not is_photo_label(label) or not candidate.is_visible():
                     continue
@@ -943,6 +1004,10 @@ class FacebookGroupSpam:
 
                 if not box_found:
                     print(f"\t[-] Gagal buka kotak tulis.")
+                    continue
+
+                if not self.ensure_composer_ready(page):
+                    print("\t[-] Kotak tulis asli tidak muncul setelah dialog pengantar.")
                     continue
 
                 # Composer biasa terbuka: aktifkan mode anonim di dalamnya.
