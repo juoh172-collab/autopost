@@ -73,6 +73,20 @@ per akun, dan API `/api/run`, `/api/status`, `/api/stop` dengan API key.
 ## Mode terminal (lama)
 `python main.py` tetap bisa dipakai dengan mengedit konfigurasi di bagian atas `main.py`.
 
+## Tampilan aplikasi (Mac)
+
+Aplikasi desktop memakai tema biru dengan background hitam dan susunan
+C: Akun + Pengaturan di atas, Konten, **Grup Tujuan lebar penuh**,
+Komentar pending, lalu Log. Di dalam Grup Tujuan ada tab per akun
+(`akun1.json`, `akun2.json`, dst.) plus tab Semua akun dan kotak cari
+nama grup. Grup dipilih dengan **centang**: hanya grup tercentang yang
+dipostingi, status centang tersimpan di pengaturan, dan grup baru hasil
+"Ambil grup yang diikuti" tampil **belum tercentang** agar tidak ikut
+terposting sebelum dipilah. Ada tombol Centang semua / Hilangkan
+centang per tab dan tambah link grup manual (langsung tercentang).
+Daftar grup lama dari pengaturan versi sebelumnya otomatis berpindah
+menjadi daftar centang dalam keadaan tercentang.
+
 ## Komentar pending (menunggu persetujuan admin)
 
 Bila postingan terkirim tetapi belum muncul karena menunggu persetujuan
