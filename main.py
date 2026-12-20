@@ -772,6 +772,22 @@ class FacebookGroupSpam:
                     continue
                 wait(3)
                 if page.locator("div[role='dialog']").count() > 0:
+                    # Dialog pertama bisa berupa pengantar anonim yang hanya
+                    # berisi tombol 'Buat Postingan Anonim' dan 'Batalkan',
+                    # belum ada kotak teks/tombol foto. Klik tombol itu agar
+                    # composer anonim asli terbuka.
+                    for label in ("Buat Postingan Anonim", "Buat postingan anonim",
+                                  "Create anonymous post", "Post anonymously"):
+                        try:
+                            btn = page.locator("div[role='dialog']").last.get_by_role(
+                                "button", name=re.compile(rf"^{label}$", re.IGNORECASE)).first
+                            if btn.is_visible():
+                                btn.click(timeout=5000)
+                                wait(3)
+                                print("\t[+] Dialog pengantar anonim dilewati")
+                                break
+                        except Exception:
+                            continue
                     return True
         return False
 
@@ -808,16 +824,18 @@ class FacebookGroupSpam:
                         anonymous_used = True
                         print("\t[+] Kotak tulis anonim terbuka")
 
-                # JURUS 1: Shortcut P
-                try:
-                    page.locator("body").click()
-                    page.keyboard.press("p")
-                    wait(3)
-                    if page.locator("div[role='dialog']").count() > 0:
-                        box_found = True
-                        print("\t[+] Kotak tulis terbuka (Shortcut P)")
-                except Exception:
-                    pass
+                # JURUS 1: Shortcut P (hanya bila kotak tulis belum terbuka,
+                # agar tidak mengganggu dialog anonim yang sudah terbuka)
+                if not box_found:
+                    try:
+                        page.locator("body").click()
+                        page.keyboard.press("p")
+                        wait(3)
+                        if page.locator("div[role='dialog']").count() > 0:
+                            box_found = True
+                            print("\t[+] Kotak tulis terbuka (Shortcut P)")
+                    except Exception:
+                        pass
 
                 # JURUS 2: Manual Search
                 if not box_found:
