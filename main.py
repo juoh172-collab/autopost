@@ -419,6 +419,15 @@ def facebook_bases():
     return ["https://www.facebook.com", "https://web.facebook.com"]
 
 
+PHOTO_LABEL_RE = re.compile(
+    r"foto|photo|gambar|image|media|video", re.I)
+
+
+def is_photo_label(text):
+    """True bila label tombol composer adalah tombol tambah foto/video."""
+    return bool(PHOTO_LABEL_RE.search(str(text or "")))
+
+
 class FacebookGroupSpam:
     def __init__(self) -> None:
         print("[*] Memulai Playwright...")
@@ -775,6 +784,90 @@ class FacebookGroupSpam:
                     return True
         return False
 
+    def _photo_preview_visible(self, page, before_images):
+        """Foto terpasang bila ada tombol hapus foto atau gambar baru di dialog."""
+        dialog = page.locator("div[role='dialog']").last
+        try:
+            if dialog.locator(
+                    "[aria-label*='Hapus foto'], [aria-label*='Remove photo'], "
+                    "[aria-label*='Hapus lampiran'], [aria-label*='Remove attachment']"
+            ).count() > 0:
+                return True
+            return dialog.locator("img").count() > before_images
+        except Exception:
+            return False
+
+    def upload_photos(self, page, image_paths_list):
+        """Pasang foto ke composer yang sedang terbuka; True bila terverifikasi.
+
+        Urutan: klik tombol foto di dalam dialog (file chooser), lalu inject
+        ke setiap input file di dialog dan halaman. Keberhasilan diverifikasi
+        dari pratinjau foto, bukan sekadar tidak error.
+        """
+        dialog = page.locator("div[role='dialog']").last
+        try:
+            before_images = dialog.locator("img").count()
+        except Exception:
+            before_images = 0
+
+        def verify():
+            for _ in range(20):
+                if self._photo_preview_visible(page, before_images):
+                    return True
+                wait(0.5)
+            return False
+
+        # Cara 1: tombol foto/video di dalam dialog.
+        candidates = dialog.locator(
+            "[role='button'][aria-label], [role='menuitem'][aria-label]")
+        labels = []
+        try:
+            count = candidates.count()
+        except Exception:
+            count = 0
+        for i in range(count):
+            candidate = candidates.nth(i)
+            try:
+                label = candidate.get_attribute("aria-label") or ""
+                labels.append(label)
+                if not is_photo_label(label) or not candidate.is_visible():
+                    continue
+                with page.expect_file_chooser(timeout=5000) as fc_info:
+                    candidate.click(timeout=5000)
+                fc_info.value.set_files(image_paths_list)
+                if verify():
+                    print("\t[+] Upload via Klik Ikon Sukses (pratinjau terverifikasi).")
+                    wait(5)
+                    return True
+                print(f"\t[-] Klik tombol '{label}' tidak memasang foto; mencoba cara lain.")
+            except Exception as e:
+                print(f"\t[-] Tombol foto '{labels[-1] if labels else '?'}' gagal: {e}")
+                continue
+
+        # Cara 2: inject ke semua input file, dialog dulu lalu halaman.
+        print("\t[*] Mencoba inject input file...")
+        for scope_name, scope in (("dialog", dialog), ("halaman", page)):
+            inputs = scope.locator("input[type='file']")
+            try:
+                total = inputs.count()
+            except Exception:
+                total = 0
+            for i in range(total):
+                try:
+                    inputs.nth(i).set_input_files(image_paths_list, timeout=5000)
+                except Exception as e:
+                    print(f"\t[-] Inject input {scope_name} #{i + 1} gagal: {e}")
+                    continue
+                if verify():
+                    print("\t[+] Upload via Inject Sukses (pratinjau terverifikasi).")
+                    wait(5)
+                    return True
+                print(f"\t[-] Inject input {scope_name} #{i + 1} tidak memasang foto.")
+
+        print("\t[-] Gagal total upload foto. "
+              f"Tombol di dialog: {', '.join([l for l in labels if l][:15])}")
+        return False
+
     def post_to_groups(self, page, groups, image_paths_list):
         for group in groups:
             if STOP.is_set():
@@ -808,32 +901,43 @@ class FacebookGroupSpam:
                         anonymous_used = True
                         print("\t[+] Kotak tulis anonim terbuka")
 
-                # JURUS 1: Shortcut P
-                try:
-                    page.locator("body").click()
-                    page.keyboard.press("p")
-                    wait(3)
-                    if page.locator("div[role='dialog']").count() > 0:
-                        box_found = True
-                        print("\t[+] Kotak tulis terbuka (Shortcut P)")
-                except Exception:
-                    pass
+                # JURUS 1: Shortcut P (hanya bila dialog anonim belum terbuka;
+                # menekan P saat dialog terbuka mengetik huruf p ke teks).
+                if not box_found:
+                    try:
+                        page.locator("body").click()
+                        page.keyboard.press("p")
+                        wait(3)
+                        if page.locator("div[role='dialog']").count() > 0:
+                            box_found = True
+                            print("\t[+] Kotak tulis terbuka (Shortcut P)")
+                    except Exception:
+                        pass
 
                 # JURUS 2: Manual Search
                 if not box_found:
                     selectors = [
-                        "//span[contains(text(), 'Tulis sesuatu...')]",
-                        "//span[contains(text(), 'Write something...')]",
+                        "//span[contains(text(), 'Tulis sesuatu')]",
+                        "//span[contains(text(), 'Write something')]",
                         "//span[contains(text(), 'Jual Sesuatu')]",
+                        "//span[contains(text(), 'Jual sesuatu')]",
                         "//span[contains(text(), 'Apa yang Anda jual')]",
-                        "//div[contains(@class, 'x1i10hfl') and contains(text(), 'Tulis sesuatu...')]"
+                        "//span[contains(text(), 'Buat postingan')]",
+                        "//span[contains(text(), 'Create post')]",
+                        "//span[contains(text(), 'Diskusi')]",
+                        "//div[@role='button' and contains(@aria-label, 'Buat postingan')]",
+                        "//div[@role='button' and contains(@aria-label, 'Create post')]",
+                        "//div[contains(@class, 'x1i10hfl') and contains(text(), 'Tulis sesuatu')]"
                     ]
                     for sel in selectors:
                         try:
-                            if page.locator(sel).count() > 0:
-                                page.locator(sel).first.click()
-                                box_found = True
-                                break
+                            candidate = page.locator(sel).first
+                            if candidate.count() > 0 and candidate.is_visible():
+                                candidate.click(timeout=5000)
+                                wait(3)
+                                if page.locator("div[role='dialog']").count() > 0:
+                                    box_found = True
+                                    break
                         except Exception:
                             continue
 
@@ -857,6 +961,19 @@ class FacebookGroupSpam:
                 if (PREFER_ANONYMOUS or REQUIRE_ANONYMOUS) and not anonymous_used:
                     print("\t[*] Opsi anonim tidak ada di grup ini; posting biasa.")
 
+                # UPLOAD FOTO DULU, baru isi teks: composer anonim di
+                # beberapa grup tidak menerima foto setelah teks terisi.
+                if image_paths_list:
+                    print(f"\t[*] Upload {len(image_paths_list)} foto...")
+                    if not self.upload_photos(page, image_paths_list):
+                        print("\t[-] Posting dibatalkan agar tidak terkirim tanpa foto.")
+                        try:
+                            page.keyboard.press("Escape")
+                            wait(1)
+                        except Exception:
+                            pass
+                        continue
+
                 # ISI KONTEN
                 wait(2)
                 try:
@@ -865,7 +982,6 @@ class FacebookGroupSpam:
                 except Exception:
                     page.keyboard.type(POST_CONTENT)
 
-                # ==================================================
                 # PERBAIKAN LOGIKA UPLOAD FOTO (V4)
                 # ==================================================
                 if image_paths_list:
