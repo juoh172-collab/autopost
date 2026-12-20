@@ -844,8 +844,11 @@ class FacebookGroupSpam:
                         "//span[contains(text(), 'Tulis Sesuatu...')]",
                         "//span[contains(text(), 'Tulis sesuatu...')]",
                         "//span[contains(text(), 'Write something...')]",
-                        "//span[contains(text(), 'Jual Sesuatu')]",
-                        "//span[contains(text(), 'Apa yang Anda jual')]",
+                        # 'Jual Sesuatu'/'Apa yang Anda jual' sengaja TIDAK
+                        # diklik: itu membuka formulir jualan, bukan composer
+                        # postingan biasa, dan upload foto gagal di sana
+                        # (terbukti 2026-12-20). Grup jual beli ditangani
+                        # lewat tab Diskusi di bawah.
                         "//div[contains(@class, 'x1i10hfl') and contains(text(), 'Tulis sesuatu...')]"
                     ]
                     for sel in selectors:
