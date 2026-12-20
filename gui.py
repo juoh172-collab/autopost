@@ -221,13 +221,13 @@ class App:
         col = tk.Frame(cols, bg=CARD)
         col.pack(side="left", fill="both", expand=True, padx=(0, 6))
         label(col, "Teks postingan", muted=True).pack(anchor="w")
-        self.post_text = text_box(col, height=4)
+        self.post_text = text_box(col, height=3)
         self.post_text.pack(fill="x", pady=2)
         col = tk.Frame(cols, bg=CARD)
         col.pack(side="left", fill="both", expand=True)
         label(col, "Komentar penjelasan (kosongkan jika tidak dipakai)",
               muted=True).pack(anchor="w")
-        self.comment_text = text_box(col, height=4)
+        self.comment_text = text_box(col, height=3)
         self.comment_text.pack(fill="x", pady=2)
         row = tk.Frame(body, bg=CARD)
         row.pack(fill="x", pady=(4, 0))
@@ -242,20 +242,20 @@ class App:
 
         # 3 · Grup Tujuan lebar penuh, tab per akun + centang
         body = card(frm, "3 · GRUP TUJUAN")
-        label(body, "Hanya grup tercentang yang dipostingi. "
-                    "Grup baru hasil penemuan tampil belum tercentang.",
-              muted=True).pack(anchor="w")
         self.group_search = tk.StringVar()
         self.group_search.trace_add("write", lambda *a: self.render_groups())
-        search = entry(body, self.group_search, width=40)
-        search.pack(fill="x", pady=3)
-        self.tabs_frame = tk.Frame(body, bg=CARD)
-        self.tabs_frame.pack(fill="x")
+        tab_row = tk.Frame(body, bg=CARD)
+        tab_row.pack(fill="x")
+        self.tabs_frame = tk.Frame(tab_row, bg=CARD)
+        self.tabs_frame.pack(side="left")
+        label(tab_row, "Cari grup:", muted=True).pack(side="right", padx=(0, 4))
+        search = entry(tab_row, self.group_search, width=24)
+        search.pack(side="right")
         # Daftar grup dengan scroll sendiri agar tidak memenuhi jendela.
         list_wrap = tk.Frame(body, bg=CARD2, highlightbackground=BORDER,
                              highlightthickness=1)
         list_wrap.pack(fill="x", pady=3)
-        self.groups_canvas = tk.Canvas(list_wrap, bg=CARD2, height=150,
+        self.groups_canvas = tk.Canvas(list_wrap, bg=CARD2, height=110,
                                        highlightthickness=0)
         gscroll = tk.Scrollbar(list_wrap, orient="vertical",
                                command=self.groups_canvas.yview,
@@ -275,25 +275,21 @@ class App:
         button(row, "Centang semua", lambda: self.set_all_checked(True)).pack(side="left")
         button(row, "Hilangkan centang",
                lambda: self.set_all_checked(False)).pack(side="left", padx=6)
-        self.groups_count = label(row, "", muted=True)
-        self.groups_count.pack(side="right")
-        row = tk.Frame(body, bg=CARD)
-        row.pack(fill="x", pady=(8, 0))
         button(row, "Ambil grup yang diikuti tiap akun",
                lambda: self.discover("joined")).pack(side="left")
         button(row, "Ubah link jadi nama grup",
                self.resolve_names).pack(side="left", padx=6)
+        self.groups_count = label(row, "", muted=True)
+        self.groups_count.pack(side="right")
         row = tk.Frame(body, bg=CARD)
         row.pack(fill="x", pady=(6, 0))
         label(row, "Kata kunci:").pack(side="left")
         self.group_keyword = tk.StringVar()
-        entry(row, self.group_keyword, width=22).pack(side="left", padx=4)
+        entry(row, self.group_keyword, width=18).pack(side="left", padx=4)
         button(row, "Cari grup", lambda: self.discover("search")).pack(side="left")
-        row = tk.Frame(body, bg=CARD)
-        row.pack(fill="x", pady=(6, 0))
-        label(row, "Tambah link grup manual:").pack(side="left")
+        label(row, "Tambah link manual:").pack(side="left", padx=(12, 0))
         self.manual_group = tk.StringVar()
-        entry(row, self.manual_group, width=34).pack(side="left", padx=4)
+        entry(row, self.manual_group, width=26).pack(side="left", padx=4)
         button(row, "Tambah", self.add_manual_group).pack(side="left")
 
         # 4 · Komentar pending + Log berdampingan
