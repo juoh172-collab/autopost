@@ -825,9 +825,11 @@ class FacebookGroupSpam:
                         print("\t[+] Kotak tulis anonim terbuka")
 
                 def attempt_open_box():
-                    # JURUS 1: Shortcut P
+                    # JURUS 1: Shortcut P. Jangan klik body dulu: klik itu
+                    # mendarat di tengah halaman dan bisa mengenai tab
+                    # grup (terbukti di video 2026-12-20: aplikasi berpindah
+                    # ke tab Acara, lalu Diskusi, lalu Acara lagi).
                     try:
-                        page.locator("body").click()
                         page.keyboard.press("p")
                         wait(3)
                         if page.locator("div[role='dialog']").count() > 0:
