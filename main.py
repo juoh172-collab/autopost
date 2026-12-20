@@ -419,39 +419,6 @@ def facebook_bases():
     return ["https://www.facebook.com", "https://web.facebook.com"]
 
 
-PHOTO_LABEL_RE = re.compile(
-    r"foto|photo|gambar|image|media|video", re.I)
-
-
-ANONYMOUS_INTRO_RE = re.compile(
-    r"buat postingan anonim|create anonymous post|posting anonim|"
-    r"post anonymously|lanjutkan|continue|mulai|get started", re.I)
-
-
-def is_anonymous_intro_label(text):
-    """Tombol pembuka composer asli dari dialog pengantar anonim."""
-    return bool(ANONYMOUS_INTRO_RE.search(str(text or "")))
-
-
-COMPOSER_DIALOG_RE = re.compile(
-    r"buat postingan|create post|komposer|composer|postingan anonim|"
-    r"anonymous post", re.I)
-NON_COMPOSER_DIALOG_RE = re.compile(
-    r"notifikasi|notifications|messenger|chat", re.I)
-
-
-def is_composer_dialog_label(text):
-    """Label dialog composer, bukan panel notifikasi/messenger."""
-    label = str(text or "")
-    return bool(COMPOSER_DIALOG_RE.search(label)) and not bool(
-        NON_COMPOSER_DIALOG_RE.search(label))
-
-
-def is_photo_label(text):
-    """True bila label tombol composer adalah tombol tambah foto/video."""
-    return bool(PHOTO_LABEL_RE.search(str(text or "")))
-
-
 class FacebookGroupSpam:
     def __init__(self) -> None:
         print("[*] Memulai Playwright...")
@@ -532,7 +499,7 @@ class FacebookGroupSpam:
 
     def create_new_session(self, filename=None, wait_fn=None):
         context = self.browser.new_context(
-            viewport={"width": 1440, "height": 950},
+            no_viewport=True,
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
         try:
@@ -645,7 +612,7 @@ class FacebookGroupSpam:
                         continue
 
                     context = self.browser.new_context(
-                        viewport={"width": 1440, "height": 950},
+                        no_viewport=True,
                         user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                     )
                     try:
@@ -715,43 +682,6 @@ class FacebookGroupSpam:
                 pass
         return False
 
-    def composer_dialog(self, page):
-        """Dialog composer yang terlihat, bukan panel notifikasi.
-
-        Panel notifikasi Facebook juga memakai role='dialog', jadi dialog
-        apa pun tidak boleh dianggap kotak tulis. Composer dikenali dari
-        labelnya, kotak tulis di dalamnya, atau tombol pengantar anonim.
-        """
-        dialogs = page.locator("div[role='dialog']")
-        try:
-            total = dialogs.count()
-        except Exception:
-            return None
-        for i in range(total - 1, -1, -1):
-            dialog = dialogs.nth(i)
-            try:
-                if not dialog.is_visible():
-                    continue
-                label = dialog.get_attribute("aria-label") or ""
-                if NON_COMPOSER_DIALOG_RE.search(label):
-                    continue
-                if is_composer_dialog_label(label):
-                    return dialog
-                boxes = dialog.locator(
-                    "[contenteditable='true'], [contenteditable=''], "
-                    "[role='textbox'], div[data-lexical-editor='true']")
-                for j in range(boxes.count()):
-                    if boxes.nth(j).is_visible():
-                        return dialog
-                buttons = dialog.locator("[role='button'], button")
-                for j in range(min(buttons.count(), 30)):
-                    btn_label = buttons.nth(j).get_attribute("aria-label") or ""
-                    if is_anonymous_intro_label(btn_label):
-                        return dialog
-            except Exception:
-                continue
-        return None
-
     def _click_anonymous_candidate(self, candidate):
         """Klik satu kandidat opsi anonim; True bila mode anonim aktif."""
         try:
@@ -796,7 +726,7 @@ class FacebookGroupSpam:
         Mencari switch/checkbox/tombol berlabel anonim di dalam dialog
         composer (Bahasa Indonesia dan Inggris). True bila anonim aktif.
         """
-        dialog = self.composer_dialog(page) or page.locator("div[role='dialog']").last
+        dialog = page.locator("div[role='dialog']").last
         candidate_groups = []
         for role in ("switch", "checkbox", "radio", "button", "menuitem"):
             candidate_groups.append(dialog.get_by_role(role, name=ANONYMOUS_LABEL_RE))
@@ -841,190 +771,8 @@ class FacebookGroupSpam:
                 except Exception:
                     continue
                 wait(3)
-                if self.composer_dialog(page) is not None:
+                if page.locator("div[role='dialog']").count() > 0:
                     return True
-        return False
-
-    def _photo_preview_visible(self, page, before_images):
-        """Foto terpasang bila ada tombol hapus foto atau gambar baru di dialog."""
-        dialog = self.composer_dialog(page) or page.locator("div[role='dialog']").last
-        try:
-            if dialog.locator(
-                    "[aria-label*='Hapus foto'], [aria-label*='Remove photo'], "
-                    "[aria-label*='Hapus lampiran'], [aria-label*='Remove attachment']"
-            ).count() > 0:
-                return True
-            return dialog.locator("img").count() > before_images
-        except Exception:
-            return False
-
-    def ensure_composer_ready(self, page):
-        """Lewati dialog pengantar anonim sampai kotak tulis asli muncul.
-
-        Dialog pertama tombol anonim hanya berisi Tutup / Buat Postingan
-        Anonim / Batalkan; composer asli baru terbuka setelah tombol itu
-        diklik. Kotak tulis dikenali dari beberapa bentuk selector karena
-        Facebook tidak selalu memakai div[contenteditable='true'].
-        """
-        textbox_selector = (
-            "[contenteditable]:not([contenteditable='false']), "
-            "[role='textbox'], div[data-lexical-editor='true'], textarea")
-
-        def has_textbox():
-            dialog = self.composer_dialog(page)
-            if dialog is None:
-                return False
-            try:
-                boxes = dialog.locator(f":is({textbox_selector})")
-                for i in range(boxes.count()):
-                    if boxes.nth(i).is_visible():
-                        return True
-            except Exception:
-                pass
-            return False
-
-        labels_seen = []
-        for attempt in range(8):
-            if has_textbox():
-                return True
-            clicked = False
-            dialog = self.composer_dialog(page)
-            if dialog is None:
-                print("\t[-] Dialog yang terbuka bukan composer "
-                      "(mungkin panel notifikasi).")
-                return False
-            candidates = dialog.locator(
-                ":is([role='button'], [role='menuitem'], button)")
-            try:
-                total = candidates.count()
-            except Exception:
-                total = 0
-            for i in range(total):
-                candidate = candidates.nth(i)
-                try:
-                    label = candidate.get_attribute("aria-label") or ""
-                    if not label:
-                        label = " ".join(candidate.inner_text(timeout=1000).split())
-                    if label and label not in labels_seen:
-                        labels_seen.append(label)
-                    if not is_anonymous_intro_label(label):
-                        continue
-                    if not candidate.is_visible():
-                        continue
-                    print(f"\t[*] Dialog pengantar anonim: klik '{label.strip()}'")
-                    candidate.click(timeout=5000)
-                    clicked = True
-                    break
-                except Exception:
-                    continue
-            if not clicked:
-                # Composer kadang masih memuat; beri waktu dan klik area
-                # placeholder untuk mengaktifkan editornya.
-                try:
-                    placeholder = dialog.get_by_text(re.compile(
-                        r"tulis sesuatu|write something|apa yang anda pikirkan|"
-                        r"what's on your mind|buat postingan|create post",
-                        re.I)).first
-                    if placeholder.is_visible():
-                        placeholder.click(timeout=3000)
-                except Exception:
-                    pass
-                wait(2)
-                if has_textbox():
-                    return True
-                if attempt < 7:
-                    continue
-                print("\t[-] Tombol di dialog: "
-                      + (", ".join(labels_seen[:20]) or "(tidak terbaca)"))
-                try:
-                    text = " ".join(dialog.inner_text(timeout=2000).split())
-                    print(f"\t[-] Isi dialog: {text[:300]}")
-                except Exception:
-                    pass
-                try:
-                    shot = os.path.join(os.getcwd(), "debug-composer.png")
-                    page.screenshot(path=shot)
-                    print(f"\t[-] Screenshot diagnosis disimpan: {shot}")
-                except Exception:
-                    pass
-                return False
-            wait(3)
-        return has_textbox()
-
-    def upload_photos(self, page, image_paths_list):
-        """Pasang foto ke composer yang sedang terbuka; True bila terverifikasi.
-
-        Urutan: klik tombol foto di dalam dialog (file chooser), lalu inject
-        ke setiap input file di dialog dan halaman. Keberhasilan diverifikasi
-        dari pratinjau foto, bukan sekadar tidak error.
-        """
-        dialog = self.composer_dialog(page) or page.locator("div[role='dialog']").last
-        try:
-            before_images = dialog.locator("img").count()
-        except Exception:
-            before_images = 0
-
-        def verify():
-            for _ in range(20):
-                if self._photo_preview_visible(page, before_images):
-                    return True
-                wait(0.5)
-            return False
-
-        # Cara 1: tombol foto/video di dalam dialog.
-        candidates = dialog.locator(
-            "[role='button'], [role='menuitem'], button")
-        labels = []
-        try:
-            count = candidates.count()
-        except Exception:
-            count = 0
-        for i in range(count):
-            candidate = candidates.nth(i)
-            try:
-                label = candidate.get_attribute("aria-label") or ""
-                if not label:
-                    try:
-                        label = " ".join(candidate.inner_text(timeout=1000).split())
-                    except Exception:
-                        label = ""
-                labels.append(label)
-                if not is_photo_label(label) or not candidate.is_visible():
-                    continue
-                with page.expect_file_chooser(timeout=5000) as fc_info:
-                    candidate.click(timeout=5000)
-                fc_info.value.set_files(image_paths_list)
-                if verify():
-                    print("\t[+] Upload via Klik Ikon Sukses (pratinjau terverifikasi).")
-                    wait(5)
-                    return True
-                print(f"\t[-] Klik tombol '{label}' tidak memasang foto; mencoba cara lain.")
-            except Exception as e:
-                print(f"\t[-] Tombol foto '{labels[-1] if labels else '?'}' gagal: {e}")
-                continue
-
-        # Cara 2: inject ke semua input file, dialog dulu lalu halaman.
-        print("\t[*] Mencoba inject input file...")
-        for scope_name, scope in (("dialog", dialog), ("halaman", page)):
-            inputs = scope.locator("input[type='file']")
-            try:
-                total = inputs.count()
-            except Exception:
-                total = 0
-            for i in range(total):
-                try:
-                    inputs.nth(i).set_input_files(image_paths_list, timeout=5000)
-                except Exception as e:
-                    print(f"\t[-] Inject input {scope_name} #{i + 1} gagal: {e}")
-                    continue
-                if verify():
-                    print("\t[+] Upload via Inject Sukses (pratinjau terverifikasi).")
-                    wait(5)
-                    return True
-                print(f"\t[-] Inject input {scope_name} #{i + 1} tidak memasang foto.")
-
-        print("\t[-] Gagal total upload foto. "
-              f"Tombol di dialog: {', '.join([l for l in labels if l][:15])}")
         return False
 
     def post_to_groups(self, page, groups, image_paths_list):
@@ -1050,11 +798,6 @@ class FacebookGroupSpam:
 
                 box_found = False
                 anonymous_used = False
-                try:
-                    page.keyboard.press("Escape")
-                    wait(1)
-                except Exception:
-                    pass
 
                 # JURUS 0: Utamakan posting anonim bila grup menyediakannya.
                 if PREFER_ANONYMOUS or REQUIRE_ANONYMOUS:
@@ -1065,52 +808,37 @@ class FacebookGroupSpam:
                         anonymous_used = True
                         print("\t[+] Kotak tulis anonim terbuka")
 
-                # JURUS 1: Shortcut P (hanya bila dialog anonim belum terbuka;
-                # menekan P saat dialog terbuka mengetik huruf p ke teks).
-                if not box_found:
-                    try:
-                        page.locator("body").click()
-                        page.keyboard.press("p")
-                        wait(3)
-                        if self.composer_dialog(page) is not None:
-                            box_found = True
-                            print("\t[+] Kotak tulis terbuka (Shortcut P)")
-                    except Exception:
-                        pass
+                # JURUS 1: Shortcut P
+                try:
+                    page.locator("body").click()
+                    page.keyboard.press("p")
+                    wait(3)
+                    if page.locator("div[role='dialog']").count() > 0:
+                        box_found = True
+                        print("\t[+] Kotak tulis terbuka (Shortcut P)")
+                except Exception:
+                    pass
 
                 # JURUS 2: Manual Search
                 if not box_found:
                     selectors = [
-                        "//span[contains(text(), 'Tulis sesuatu')]",
-                        "//span[contains(text(), 'Write something')]",
+                        "//span[contains(text(), 'Tulis sesuatu...')]",
+                        "//span[contains(text(), 'Write something...')]",
                         "//span[contains(text(), 'Jual Sesuatu')]",
-                        "//span[contains(text(), 'Jual sesuatu')]",
                         "//span[contains(text(), 'Apa yang Anda jual')]",
-                        "//span[contains(text(), 'Buat postingan')]",
-                        "//span[contains(text(), 'Create post')]",
-                        "//span[contains(text(), 'Diskusi')]",
-                        "//div[@role='button' and contains(@aria-label, 'Buat postingan')]",
-                        "//div[@role='button' and contains(@aria-label, 'Create post')]",
-                        "//div[contains(@class, 'x1i10hfl') and contains(text(), 'Tulis sesuatu')]"
+                        "//div[contains(@class, 'x1i10hfl') and contains(text(), 'Tulis sesuatu...')]"
                     ]
                     for sel in selectors:
                         try:
-                            candidate = page.locator(sel).first
-                            if candidate.count() > 0 and candidate.is_visible():
-                                candidate.click(timeout=5000)
-                                wait(3)
-                                if self.composer_dialog(page) is not None:
-                                    box_found = True
-                                    break
+                            if page.locator(sel).count() > 0:
+                                page.locator(sel).first.click()
+                                box_found = True
+                                break
                         except Exception:
                             continue
 
                 if not box_found:
                     print(f"\t[-] Gagal buka kotak tulis.")
-                    continue
-
-                if not self.ensure_composer_ready(page):
-                    print("\t[-] Kotak tulis asli tidak muncul setelah dialog pengantar.")
                     continue
 
                 # Composer biasa terbuka: aktifkan mode anonim di dalamnya.
@@ -1129,19 +857,6 @@ class FacebookGroupSpam:
                 if (PREFER_ANONYMOUS or REQUIRE_ANONYMOUS) and not anonymous_used:
                     print("\t[*] Opsi anonim tidak ada di grup ini; posting biasa.")
 
-                # UPLOAD FOTO DULU, baru isi teks: composer anonim di
-                # beberapa grup tidak menerima foto setelah teks terisi.
-                if image_paths_list:
-                    print(f"\t[*] Upload {len(image_paths_list)} foto...")
-                    if not self.upload_photos(page, image_paths_list):
-                        print("\t[-] Posting dibatalkan agar tidak terkirim tanpa foto.")
-                        try:
-                            page.keyboard.press("Escape")
-                            wait(1)
-                        except Exception:
-                            pass
-                        continue
-
                 # ISI KONTEN
                 wait(2)
                 try:
@@ -1150,6 +865,7 @@ class FacebookGroupSpam:
                 except Exception:
                     page.keyboard.type(POST_CONTENT)
 
+                # ==================================================
                 # PERBAIKAN LOGIKA UPLOAD FOTO (V4)
                 # ==================================================
                 if image_paths_list:
@@ -1217,10 +933,10 @@ class FacebookGroupSpam:
                 if clicked:
                     # Verifikasi: dialog composer harus tertutup setelah klik.
                     for _ in range(30):
-                        if self.composer_dialog(page) is None:
+                        if page.locator("div[role='dialog']").count() == 0:
                             break
                         wait(0.5)
-                    if self.composer_dialog(page) is not None:
+                    if page.locator("div[role='dialog']").count() > 0:
                         clicked = False
                         print("\t[-] Dialog masih terbuka; posting belum terkonfirmasi terkirim.")
                     else:
