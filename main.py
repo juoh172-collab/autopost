@@ -433,6 +433,20 @@ def is_anonymous_intro_label(text):
     return bool(ANONYMOUS_INTRO_RE.search(str(text or "")))
 
 
+COMPOSER_DIALOG_RE = re.compile(
+    r"buat postingan|create post|komposer|composer|postingan anonim|"
+    r"anonymous post", re.I)
+NON_COMPOSER_DIALOG_RE = re.compile(
+    r"notifikasi|notifications|messenger|chat", re.I)
+
+
+def is_composer_dialog_label(text):
+    """Label dialog composer, bukan panel notifikasi/messenger."""
+    label = str(text or "")
+    return bool(COMPOSER_DIALOG_RE.search(label)) and not bool(
+        NON_COMPOSER_DIALOG_RE.search(label))
+
+
 def is_photo_label(text):
     """True bila label tombol composer adalah tombol tambah foto/video."""
     return bool(PHOTO_LABEL_RE.search(str(text or "")))
@@ -701,6 +715,43 @@ class FacebookGroupSpam:
                 pass
         return False
 
+    def composer_dialog(self, page):
+        """Dialog composer yang terlihat, bukan panel notifikasi.
+
+        Panel notifikasi Facebook juga memakai role='dialog', jadi dialog
+        apa pun tidak boleh dianggap kotak tulis. Composer dikenali dari
+        labelnya, kotak tulis di dalamnya, atau tombol pengantar anonim.
+        """
+        dialogs = page.locator("div[role='dialog']")
+        try:
+            total = dialogs.count()
+        except Exception:
+            return None
+        for i in range(total - 1, -1, -1):
+            dialog = dialogs.nth(i)
+            try:
+                if not dialog.is_visible():
+                    continue
+                label = dialog.get_attribute("aria-label") or ""
+                if NON_COMPOSER_DIALOG_RE.search(label):
+                    continue
+                if is_composer_dialog_label(label):
+                    return dialog
+                boxes = dialog.locator(
+                    "[contenteditable='true'], [contenteditable=''], "
+                    "[role='textbox'], div[data-lexical-editor='true']")
+                for j in range(boxes.count()):
+                    if boxes.nth(j).is_visible():
+                        return dialog
+                buttons = dialog.locator("[role='button'], button")
+                for j in range(min(buttons.count(), 30)):
+                    btn_label = buttons.nth(j).get_attribute("aria-label") or ""
+                    if is_anonymous_intro_label(btn_label):
+                        return dialog
+            except Exception:
+                continue
+        return None
+
     def _click_anonymous_candidate(self, candidate):
         """Klik satu kandidat opsi anonim; True bila mode anonim aktif."""
         try:
@@ -745,7 +796,7 @@ class FacebookGroupSpam:
         Mencari switch/checkbox/tombol berlabel anonim di dalam dialog
         composer (Bahasa Indonesia dan Inggris). True bila anonim aktif.
         """
-        dialog = page.locator("div[role='dialog']").last
+        dialog = self.composer_dialog(page) or page.locator("div[role='dialog']").last
         candidate_groups = []
         for role in ("switch", "checkbox", "radio", "button", "menuitem"):
             candidate_groups.append(dialog.get_by_role(role, name=ANONYMOUS_LABEL_RE))
@@ -790,13 +841,13 @@ class FacebookGroupSpam:
                 except Exception:
                     continue
                 wait(3)
-                if page.locator("div[role='dialog']").count() > 0:
+                if self.composer_dialog(page) is not None:
                     return True
         return False
 
     def _photo_preview_visible(self, page, before_images):
         """Foto terpasang bila ada tombol hapus foto atau gambar baru di dialog."""
-        dialog = page.locator("div[role='dialog']").last
+        dialog = self.composer_dialog(page) or page.locator("div[role='dialog']").last
         try:
             if dialog.locator(
                     "[aria-label*='Hapus foto'], [aria-label*='Remove photo'], "
@@ -820,9 +871,11 @@ class FacebookGroupSpam:
             "[role='textbox'], div[data-lexical-editor='true']")
 
         def has_textbox():
+            dialog = self.composer_dialog(page)
+            if dialog is None:
+                return False
             try:
-                boxes = page.locator(
-                    f"div[role='dialog'] :is({textbox_selector})")
+                boxes = dialog.locator(f":is({textbox_selector})")
                 for i in range(boxes.count()):
                     if boxes.nth(i).is_visible():
                         return True
@@ -835,8 +888,13 @@ class FacebookGroupSpam:
             if has_textbox():
                 return True
             clicked = False
-            candidates = page.locator(
-                "div[role='dialog'] :is([role='button'], [role='menuitem'], button)")
+            dialog = self.composer_dialog(page)
+            if dialog is None:
+                print("\t[-] Dialog yang terbuka bukan composer "
+                      "(mungkin panel notifikasi).")
+                return False
+            candidates = dialog.locator(
+                ":is([role='button'], [role='menuitem'], button)")
             try:
                 total = candidates.count()
             except Exception:
@@ -876,7 +934,7 @@ class FacebookGroupSpam:
         ke setiap input file di dialog dan halaman. Keberhasilan diverifikasi
         dari pratinjau foto, bukan sekadar tidak error.
         """
-        dialog = page.locator("div[role='dialog']").last
+        dialog = self.composer_dialog(page) or page.locator("div[role='dialog']").last
         try:
             before_images = dialog.locator("img").count()
         except Exception:
@@ -968,6 +1026,11 @@ class FacebookGroupSpam:
 
                 box_found = False
                 anonymous_used = False
+                try:
+                    page.keyboard.press("Escape")
+                    wait(1)
+                except Exception:
+                    pass
 
                 # JURUS 0: Utamakan posting anonim bila grup menyediakannya.
                 if PREFER_ANONYMOUS or REQUIRE_ANONYMOUS:
@@ -985,7 +1048,7 @@ class FacebookGroupSpam:
                         page.locator("body").click()
                         page.keyboard.press("p")
                         wait(3)
-                        if page.locator("div[role='dialog']").count() > 0:
+                        if self.composer_dialog(page) is not None:
                             box_found = True
                             print("\t[+] Kotak tulis terbuka (Shortcut P)")
                     except Exception:
@@ -1012,7 +1075,7 @@ class FacebookGroupSpam:
                             if candidate.count() > 0 and candidate.is_visible():
                                 candidate.click(timeout=5000)
                                 wait(3)
-                                if page.locator("div[role='dialog']").count() > 0:
+                                if self.composer_dialog(page) is not None:
                                     box_found = True
                                     break
                         except Exception:
@@ -1130,10 +1193,10 @@ class FacebookGroupSpam:
                 if clicked:
                     # Verifikasi: dialog composer harus tertutup setelah klik.
                     for _ in range(30):
-                        if page.locator("div[role='dialog']").count() == 0:
+                        if self.composer_dialog(page) is None:
                             break
                         wait(0.5)
-                    if page.locator("div[role='dialog']").count() > 0:
+                    if self.composer_dialog(page) is not None:
                         clicked = False
                         print("\t[-] Dialog masih terbuka; posting belum terkonfirmasi terkirim.")
                     else:
