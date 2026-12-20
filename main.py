@@ -824,22 +824,22 @@ class FacebookGroupSpam:
                         anonymous_used = True
                         print("\t[+] Kotak tulis anonim terbuka")
 
-                # JURUS 1: Shortcut P (hanya bila kotak tulis belum terbuka,
-                # agar tidak mengganggu dialog anonim yang sudah terbuka)
-                if not box_found:
+                def attempt_open_box():
+                    # JURUS 1: Shortcut P
                     try:
                         page.locator("body").click()
                         page.keyboard.press("p")
                         wait(3)
                         if page.locator("div[role='dialog']").count() > 0:
-                            box_found = True
                             print("\t[+] Kotak tulis terbuka (Shortcut P)")
+                            return True
                     except Exception:
                         pass
-
-                # JURUS 2: Manual Search
-                if not box_found:
+                    # JURUS 2: Manual Search. Perhatikan 'Tulis sesuatu...'
+                    # dengan s kecil: itu teks placeholder di tab Diskusi
+                    # grup jual beli (terbukti dari screenshot 2026-12-20).
                     selectors = [
+                        "//span[contains(text(), 'Tulis Sesuatu...')]",
                         "//span[contains(text(), 'Tulis sesuatu...')]",
                         "//span[contains(text(), 'Write something...')]",
                         "//span[contains(text(), 'Jual Sesuatu')]",
@@ -850,7 +850,33 @@ class FacebookGroupSpam:
                         try:
                             if page.locator(sel).count() > 0:
                                 page.locator(sel).first.click()
-                                box_found = True
+                                wait(2)
+                                return True
+                        except Exception:
+                            continue
+                    return False
+
+                # Shortcut P/manual hanya bila kotak tulis belum terbuka,
+                # agar tidak mengganggu dialog anonim yang sudah terbuka.
+                if not box_found:
+                    box_found = attempt_open_box()
+
+                # JURUS 3: Grup jual beli membuka tab 'Jual Beli' dengan
+                # tombol 'Jual Sesuatu', bukan kotak tulis biasa. Kotak
+                # 'Tulis sesuatu...' ada di tab 'Diskusi'; buka tab itu
+                # lalu coba lagi.
+                if not box_found:
+                    for tab in (
+                        page.get_by_role("link", name=re.compile(r"^(Diskusi|Discussion)$", re.IGNORECASE)),
+                        page.get_by_role("tab", name=re.compile(r"^(Diskusi|Discussion)$", re.IGNORECASE)),
+                        page.get_by_text(re.compile(r"^(Diskusi|Discussion)$", re.IGNORECASE)),
+                    ):
+                        try:
+                            if tab.first.is_visible():
+                                tab.first.click(timeout=5000)
+                                wait(4)
+                                print("\t[*] Tab Diskusi dibuka (grup jual beli).")
+                                box_found = attempt_open_box()
                                 break
                         except Exception:
                             continue
