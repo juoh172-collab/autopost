@@ -867,8 +867,8 @@ class FacebookGroupSpam:
         Facebook tidak selalu memakai div[contenteditable='true'].
         """
         textbox_selector = (
-            "[contenteditable='true'], [contenteditable=''], "
-            "[role='textbox'], div[data-lexical-editor='true']")
+            "[contenteditable]:not([contenteditable='false']), "
+            "[role='textbox'], div[data-lexical-editor='true'], textarea")
 
         def has_textbox():
             dialog = self.composer_dialog(page)
@@ -884,7 +884,7 @@ class FacebookGroupSpam:
             return False
 
         labels_seen = []
-        for _ in range(4):
+        for attempt in range(8):
             if has_textbox():
                 return True
             clicked = False
@@ -918,11 +918,29 @@ class FacebookGroupSpam:
                 except Exception:
                     continue
             if not clicked:
+                # Composer kadang masih memuat; beri waktu dan klik area
+                # placeholder untuk mengaktifkan editornya.
+                try:
+                    placeholder = dialog.get_by_text(re.compile(
+                        r"tulis sesuatu|write something|apa yang anda pikirkan|"
+                        r"what's on your mind|buat postingan|create post",
+                        re.I)).first
+                    if placeholder.is_visible():
+                        placeholder.click(timeout=3000)
+                except Exception:
+                    pass
                 wait(2)
                 if has_textbox():
                     return True
+                if attempt < 7:
+                    continue
                 print("\t[-] Tombol di dialog: "
                       + (", ".join(labels_seen[:20]) or "(tidak terbaca)"))
+                try:
+                    text = " ".join(dialog.inner_text(timeout=2000).split())
+                    print(f"\t[-] Isi dialog: {text[:300]}")
+                except Exception:
+                    pass
                 return False
             wait(3)
         return has_textbox()
