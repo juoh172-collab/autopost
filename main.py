@@ -854,6 +854,19 @@ class FacebookGroupSpam:
                                 return True
                         except Exception:
                             continue
+                    # Placeholder kotak tulis belum tentu elemen span;
+                    # cari dari teks terlihatnya saja, apa pun elemennya.
+                    for label in ("Tulis sesuatu...", "Tulis Sesuatu...",
+                                  "Write something..."):
+                        try:
+                            target = page.get_by_text(label, exact=True).first
+                            if target.is_visible():
+                                target.click(timeout=5000)
+                                wait(2)
+                                if page.locator("div[role='dialog']").count() > 0:
+                                    return True
+                        except Exception:
+                            continue
                     return False
 
                 # Shortcut P/manual hanya bila kotak tulis belum terbuka,
