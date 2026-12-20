@@ -24,8 +24,8 @@ TEXT = "#e8f1ff"
 MUTED = "#8fb8e8"
 BLUE = "#1877f2"
 BLUE_LIGHT = "#5ea9ff"
-FONT = ("Helvetica", 12)
-FONT_BOLD = ("Helvetica", 12, "bold")
+FONT = ("Helvetica", 11)
+FONT_BOLD = ("Helvetica", 11, "bold")
 FONT_TITLE = ("Helvetica", 11, "bold")
 FONT_SMALL = ("Helvetica", 11)
 
@@ -46,11 +46,11 @@ def card(parent, title):
     """Satu kartu bagian: latar gelap kebiruan, judul biru."""
     outer = tk.Frame(parent, bg=CARD, highlightbackground=BORDER,
                      highlightthickness=1)
-    outer.pack(fill="x", padx=8, pady=5)
+    outer.pack(fill="x", padx=8, pady=3)
     tk.Label(outer, text=title, bg=CARD, fg=BLUE_LIGHT,
              font=FONT_TITLE).pack(anchor="w", padx=10, pady=(8, 2))
     body = tk.Frame(outer, bg=CARD)
-    body.pack(fill="x", padx=10, pady=(0, 10))
+    body.pack(fill="x", padx=10, pady=(0, 6))
     return body
 
 
@@ -132,7 +132,7 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("AutoPost FB")
-        root.geometry("820x900")
+        root.geometry("920x880")
         root.configure(bg=BG)
         self.log_q = queue.Queue()
         self.thread = None
@@ -170,9 +170,9 @@ class App:
         head = tk.Frame(frm, bg=BG)
         head.pack(fill="x", padx=12, pady=(10, 2))
         tk.Label(head, text="AutoPost", bg=BG, fg="#ffffff",
-                 font=("Helvetica", 20, "bold")).pack(side="left")
+                 font=("Helvetica", 16, "bold")).pack(side="left")
         tk.Label(head, text=" FB", bg=BG, fg="#2f9bff",
-                 font=("Helvetica", 20, "bold")).pack(side="left")
+                 font=("Helvetica", 16, "bold")).pack(side="left")
         self.status_label = tk.Label(head, text="● Siap", bg=BG, fg=MUTED,
                                      font=FONT)
         self.status_label.pack(side="right")
@@ -214,23 +214,29 @@ class App:
         check(row, "Utamakan anonim", self.prefer_anonymous).pack(side="left")
         check(row, "Wajib anonim", self.require_anonymous).pack(side="left", padx=8)
 
-        # 2 · Konten
+        # 2 · Konten: teks dan komentar berdampingan agar hemat tinggi
         body = card(frm, "2 · KONTEN")
-        label(body, "Teks postingan", muted=True).pack(anchor="w")
-        self.post_text = text_box(body, height=5)
-        self.post_text.pack(fill="x", pady=4)
-        label(body, "Komentar penjelasan di postingan sendiri "
-                    "(kosongkan jika tidak dipakai)", muted=True).pack(anchor="w")
-        self.comment_text = text_box(body, height=3)
-        self.comment_text.pack(fill="x", pady=4)
-        label(body, "Foto (opsional)", muted=True).pack(anchor="w")
-        self.img_list = tk.Listbox(body, height=2, font=FONT_SMALL, bg=CARD2,
+        cols = tk.Frame(body, bg=CARD)
+        cols.pack(fill="x")
+        col = tk.Frame(cols, bg=CARD)
+        col.pack(side="left", fill="both", expand=True, padx=(0, 6))
+        label(col, "Teks postingan", muted=True).pack(anchor="w")
+        self.post_text = text_box(col, height=4)
+        self.post_text.pack(fill="x", pady=2)
+        col = tk.Frame(cols, bg=CARD)
+        col.pack(side="left", fill="both", expand=True)
+        label(col, "Komentar penjelasan (kosongkan jika tidak dipakai)",
+              muted=True).pack(anchor="w")
+        self.comment_text = text_box(col, height=4)
+        self.comment_text.pack(fill="x", pady=2)
+        row = tk.Frame(body, bg=CARD)
+        row.pack(fill="x", pady=(4, 0))
+        label(row, "Foto:", muted=True).pack(side="left")
+        self.img_list = tk.Listbox(row, height=1, font=FONT_SMALL, bg=CARD2,
                                    fg=TEXT, highlightbackground=BORDER,
                                    highlightthickness=1, relief="flat",
                                    selectbackground=BLUE)
-        self.img_list.pack(fill="x", pady=4)
-        row = tk.Frame(body, bg=CARD)
-        row.pack(fill="x")
+        self.img_list.pack(side="left", fill="x", expand=True, padx=6)
         button(row, "+ Tambah foto", self.add_images).pack(side="left")
         button(row, "Hapus foto", self.remove_image).pack(side="left", padx=6)
 
@@ -242,14 +248,14 @@ class App:
         self.group_search = tk.StringVar()
         self.group_search.trace_add("write", lambda *a: self.render_groups())
         search = entry(body, self.group_search, width=40)
-        search.pack(fill="x", pady=6)
+        search.pack(fill="x", pady=3)
         self.tabs_frame = tk.Frame(body, bg=CARD)
         self.tabs_frame.pack(fill="x")
         # Daftar grup dengan scroll sendiri agar tidak memenuhi jendela.
         list_wrap = tk.Frame(body, bg=CARD2, highlightbackground=BORDER,
                              highlightthickness=1)
-        list_wrap.pack(fill="x", pady=6)
-        self.groups_canvas = tk.Canvas(list_wrap, bg=CARD2, height=220,
+        list_wrap.pack(fill="x", pady=3)
+        self.groups_canvas = tk.Canvas(list_wrap, bg=CARD2, height=150,
                                        highlightthickness=0)
         gscroll = tk.Scrollbar(list_wrap, orient="vertical",
                                command=self.groups_canvas.yview,
@@ -290,27 +296,31 @@ class App:
         entry(row, self.manual_group, width=34).pack(side="left", padx=4)
         button(row, "Tambah", self.add_manual_group).pack(side="left")
 
-        # 4 · Komentar pending
-        body = card(frm, "4 · KOMENTAR PENDING (MENUNGGU PERSETUJUAN ADMIN)")
+        # 4 · Komentar pending + Log berdampingan
+        bottom = tk.Frame(frm, bg=BG)
+        bottom.pack(fill="x")
+        left = tk.Frame(bottom, bg=BG)
+        left.pack(side="left", fill="both", expand=True)
+        right = tk.Frame(bottom, bg=BG)
+        right.pack(side="left", fill="both", expand=True)
+        body = card(left, "4 · KOMENTAR PENDING")
         self.pending_list = tk.Listbox(body, height=3, font=FONT_SMALL,
                                        bg=CARD2, fg=TEXT,
                                        highlightbackground=BORDER,
                                        highlightthickness=1, relief="flat",
                                        selectbackground=BLUE)
-        self.pending_list.pack(fill="x", pady=4)
+        self.pending_list.pack(fill="x", pady=2)
         row = tk.Frame(body, bg=CARD)
-        row.pack(fill="x")
-        button(row, "Cek komentar pending", self.check_pending).pack(side="left")
-        button(row, "Hapus item terpilih", self.remove_pending).pack(side="left", padx=6)
+        row.pack(fill="x", pady=(4, 0))
+        button(row, "Cek pending", self.check_pending).pack(side="left")
+        button(row, "Hapus item", self.remove_pending).pack(side="left", padx=6)
         button(row, "Hapus semua", self.clear_pending).pack(side="left")
-
-        # Log + tombol utama
-        body = card(frm, "LOG")
+        body = card(right, "LOG")
         self.log = scrolledtext.ScrolledText(
-            body, height=9, wrap="word", font=("Menlo", 11), bg=CARD2,
+            body, height=4, wrap="word", font=("Menlo", 10), bg=CARD2,
             fg="#9fd0ff", insertbackground=TEXT, highlightbackground=BORDER,
             highlightthickness=1, relief="flat", state="disabled")
-        self.log.pack(fill="x", pady=4)
+        self.log.pack(fill="x", pady=2)
         row = tk.Frame(body, bg=CARD)
         row.pack(fill="x", pady=(4, 0))
         self.start_btn = button(row, "▶ Mulai", self.start, primary=True)
