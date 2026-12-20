@@ -377,5 +377,23 @@ class ArticleAgeTest(unittest.TestCase):
         self.assertIsNone(bot.parse_article_age_minutes("tidak ada waktu"))
 
 
+class GroupEntriesTest(unittest.TestCase):
+    def test_new_groups_unchecked_existing_keeps_selection(self):
+        existing = [{"name": "", "url": "https://www.facebook.com/groups/111/",
+                     "selected": True}]
+        discovered = [
+            {"name": "Grup Satu", "url": "https://www.facebook.com/groups/111/"},
+            {"name": "Grup Dua", "url": "https://www.facebook.com/groups/222/"},
+        ]
+        merged, added = bot.merge_group_entries(existing, discovered)
+        self.assertEqual(added, 1)
+        by_url = {e["url"]: e for e in merged}
+        self.assertTrue(by_url["https://www.facebook.com/groups/111/"]["selected"])
+        self.assertEqual(by_url["https://www.facebook.com/groups/111/"]["name"], "Grup Satu")
+        self.assertFalse(by_url["https://www.facebook.com/groups/222/"]["selected"])
+        self.assertEqual(bot.selected_group_urls(merged),
+                         ["https://www.facebook.com/groups/111/"])
+
+
 if __name__ == "__main__":
     unittest.main()

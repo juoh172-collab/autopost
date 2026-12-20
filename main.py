@@ -97,6 +97,51 @@ def format_groups_text(sections, accounts):
     return "\n".join(lines) + "\n"
 
 
+def merge_group_entries(existing, discovered):
+    """Gabungkan grup hasil penemuan ke daftar centang satu akun.
+
+    Grup yang sudah ada mempertahankan status centangnya (nama diperbarui
+    bila hasil penemuan punya nama). Grup baru tampil BELUM tercentang,
+    agar tidak ikut terposting sebelum dipilah pengguna (keputusan
+    2026-12-20). Mengembalikan (daftar_baru, jumlah_baru).
+    """
+    merged, by_url = [], {}
+    for entry in existing or []:
+        if not isinstance(entry, dict) or not entry.get("url"):
+            continue
+        item = {"name": str(entry.get("name") or ""),
+                "url": str(entry["url"]),
+                "selected": entry.get("selected") is True}
+        if item["url"] in by_url:
+            continue
+        by_url[item["url"]] = item
+        merged.append(item)
+    added = 0
+    for entry in discovered or []:
+        if isinstance(entry, dict):
+            name, url = str(entry.get("name") or ""), str(entry.get("url") or "")
+        else:
+            name, url = "", str(entry or "")
+        if not url:
+            continue
+        if url in by_url:
+            if name and not by_url[url]["name"]:
+                by_url[url]["name"] = name
+            continue
+        item = {"name": name, "url": url, "selected": False}
+        by_url[url] = item
+        merged.append(item)
+        added += 1
+    merged.sort(key=lambda e: (e["name"] or e["url"]).lower())
+    return merged, added
+
+
+def selected_group_urls(entries):
+    """Link grup yang tercentang saja, urutan daftar dipertahankan."""
+    return [e["url"] for e in entries or []
+            if isinstance(e, dict) and e.get("selected") is True and e.get("url")]
+
+
 def _parse_group_sections(text, accounts):
     """Parse daftar grup per akun dari teks GUI.
 
