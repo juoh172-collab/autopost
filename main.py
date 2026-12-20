@@ -532,7 +532,7 @@ class FacebookGroupSpam:
 
     def create_new_session(self, filename=None, wait_fn=None):
         context = self.browser.new_context(
-            no_viewport=True,
+            viewport={"width": 1440, "height": 950},
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
         try:
@@ -645,7 +645,7 @@ class FacebookGroupSpam:
                         continue
 
                     context = self.browser.new_context(
-                        no_viewport=True,
+                        viewport={"width": 1440, "height": 950},
                         user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
                     )
                     try:
@@ -939,6 +939,12 @@ class FacebookGroupSpam:
                 try:
                     text = " ".join(dialog.inner_text(timeout=2000).split())
                     print(f"\t[-] Isi dialog: {text[:300]}")
+                except Exception:
+                    pass
+                try:
+                    shot = os.path.join(os.getcwd(), "debug-composer.png")
+                    page.screenshot(path=shot)
+                    print(f"\t[-] Screenshot diagnosis disimpan: {shot}")
                 except Exception:
                     pass
                 return False
