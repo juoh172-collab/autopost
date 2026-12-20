@@ -812,18 +812,31 @@ class FacebookGroupSpam:
 
         Dialog pertama tombol anonim hanya berisi Tutup / Buat Postingan
         Anonim / Batalkan; composer asli baru terbuka setelah tombol itu
-        diklik. Tanpa langkah ini upload foto selalu gagal karena memang
-        belum ada tombol foto.
+        diklik. Kotak tulis dikenali dari beberapa bentuk selector karena
+        Facebook tidak selalu memakai div[contenteditable='true'].
         """
-        for _ in range(4):
-            dialog = page.locator("div[role='dialog']").last
+        textbox_selector = (
+            "[contenteditable='true'], [contenteditable=''], "
+            "[role='textbox'], div[data-lexical-editor='true']")
+
+        def has_textbox():
             try:
-                if dialog.locator("div[contenteditable='true']").count() > 0:
-                    return True
+                boxes = page.locator(
+                    f"div[role='dialog'] :is({textbox_selector})")
+                for i in range(boxes.count()):
+                    if boxes.nth(i).is_visible():
+                        return True
             except Exception:
                 pass
+            return False
+
+        labels_seen = []
+        for _ in range(4):
+            if has_textbox():
+                return True
             clicked = False
-            candidates = dialog.locator("[role='button'], button")
+            candidates = page.locator(
+                "div[role='dialog'] :is([role='button'], [role='menuitem'], button)")
             try:
                 total = candidates.count()
             except Exception:
@@ -833,7 +846,9 @@ class FacebookGroupSpam:
                 try:
                     label = candidate.get_attribute("aria-label") or ""
                     if not label:
-                        label = candidate.inner_text(timeout=1000)
+                        label = " ".join(candidate.inner_text(timeout=1000).split())
+                    if label and label not in labels_seen:
+                        labels_seen.append(label)
                     if not is_anonymous_intro_label(label):
                         continue
                     if not candidate.is_visible():
@@ -845,13 +860,14 @@ class FacebookGroupSpam:
                 except Exception:
                     continue
             if not clicked:
+                wait(2)
+                if has_textbox():
+                    return True
+                print("\t[-] Tombol di dialog: "
+                      + (", ".join(labels_seen[:20]) or "(tidak terbaca)"))
                 return False
             wait(3)
-        dialog = page.locator("div[role='dialog']").last
-        try:
-            return dialog.locator("div[contenteditable='true']").count() > 0
-        except Exception:
-            return False
+        return has_textbox()
 
     def upload_photos(self, page, image_paths_list):
         """Pasang foto ke composer yang sedang terbuka; True bila terverifikasi.
