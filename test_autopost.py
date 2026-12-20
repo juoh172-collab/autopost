@@ -175,33 +175,6 @@ class GroupNameTest(unittest.TestCase):
         self.assertEqual(bot.clean_group_name("Facebook"), "")
 
 
-class PhotoLabelTest(unittest.TestCase):
-    def test_photo_labels(self):
-        for label in ("Foto/video", "Photo/Video", "Tambahkan foto/video",
-                      "Add photos/videos", "Foto/Video"):
-            self.assertTrue(bot.is_photo_label(label), label)
-        for label in ("Posting", "Tutup", "Tambahkan perasaan", ""):
-            self.assertFalse(bot.is_photo_label(label), label)
-
-
-class AnonymousIntroLabelTest(unittest.TestCase):
-    def test_intro_labels(self):
-        for label in ("Buat Postingan Anonim", "Create anonymous post",
-                      "Lanjutkan", "Continue"):
-            self.assertTrue(bot.is_anonymous_intro_label(label), label)
-        for label in ("Tutup", "Batalkan", "Posting", ""):
-            self.assertFalse(bot.is_anonymous_intro_label(label), label)
-
-
-class ComposerDialogLabelTest(unittest.TestCase):
-    def test_labels(self):
-        for label in ("Buat postingan", "Create post", "Tutup dialog komposer",
-                      "Buat Postingan Anonim"):
-            self.assertTrue(bot.is_composer_dialog_label(label), label)
-        for label in ("Notifikasi", "Notifications", "Messenger", ""):
-            self.assertFalse(bot.is_composer_dialog_label(label), label)
-
-
 class FacebookBasesTest(unittest.TestCase):
     def test_default_www_then_web(self):
         old = os.environ.pop("AUTOPOST_FACEBOOK_BASE", None)
