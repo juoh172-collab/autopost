@@ -856,17 +856,29 @@ class FacebookGroupSpam:
                             continue
                     # Placeholder kotak tulis belum tentu elemen span;
                     # cari dari teks terlihatnya saja, apa pun elemennya.
-                    for label in ("Tulis sesuatu...", "Tulis Sesuatu...",
-                                  "Write something..."):
-                        try:
-                            target = page.get_by_text(label, exact=True).first
-                            if target.is_visible():
-                                target.click(timeout=5000)
-                                wait(2)
-                                if page.locator("div[role='dialog']").count() > 0:
-                                    return True
-                        except Exception:
-                            continue
+                    # Halaman tab Diskusi bisa lambat memuat, jadi tunggu
+                    # placeholdernya muncul sampai sekitar 12 detik.
+                    for _ in range(12):
+                        for label in ("Tulis sesuatu...", "Tulis Sesuatu...",
+                                      "Write something..."):
+                            try:
+                                target = page.get_by_text(label, exact=True).first
+                                if target.is_visible():
+                                    target.click(timeout=5000)
+                                    wait(2)
+                                    if page.locator("div[role='dialog']").count() > 0:
+                                        return True
+                            except Exception:
+                                continue
+                        wait(1)
+                    # Diagnosis: catat apa yang sebenarnya ada di halaman
+                    # agar kegagalan berikutnya punya bukti, bukan tebakan.
+                    try:
+                        print(f"\t[*] Diagnosis kotak tulis: url={page.url} "
+                              f"teks 'Tulis sesuatu'={page.get_by_text('Tulis sesuatu').count()} "
+                              f"dialog={page.locator("div[role='dialog']").count()}")
+                    except Exception:
+                        pass
                     return False
 
                 # Shortcut P/manual hanya bila kotak tulis belum terbuka,
