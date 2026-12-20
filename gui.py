@@ -32,7 +32,7 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("Auto Post Facebook Group")
-        root.geometry("760x980")
+        root.geometry("760x860")
         self.log_q = queue.Queue()
         self.thread = None
         self.images = []
@@ -42,8 +42,26 @@ class App:
         sys.stderr = QueueWriter(self.log_q)
 
         pad = {"padx": 8, "pady": 4}
-        frm = ttk.Frame(root)
-        frm.pack(fill="both", expand=True, padx=8, pady=8)
+        # Seluruh isi jendela bisa di-scroll: bagian Komentar pending
+        # membuat tampilan lebih tinggi dari layar, dan Log di paling
+        # bawah harus tetap bisa dicapai (terbukti 2026-12-20).
+        canvas = tk.Canvas(root, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(root, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        frm = ttk.Frame(canvas)
+        window_id = canvas.create_window((0, 0), window=frm, anchor="nw")
+        frm.bind("<Configure>", lambda e: canvas.configure(
+            scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(
+            window_id, width=e.width))
+
+        def on_mousewheel(event):
+            # macOS: delta kecil; Windows/Linux: kelipatan 120.
+            step = -1 if event.delta > 0 else 1
+            canvas.yview_scroll(step * max(1, abs(event.delta) // 120), "units")
+        canvas.bind_all("<MouseWheel>", on_mousewheel)
 
         # Akun
         r = ttk.LabelFrame(frm, text="Akun")
@@ -56,7 +74,7 @@ class App:
         # Teks postingan
         r = ttk.LabelFrame(frm, text="Teks postingan")
         r.pack(fill="both", **pad)
-        self.post_text = scrolledtext.ScrolledText(r, height=7, wrap="word")
+        self.post_text = scrolledtext.ScrolledText(r, height=5, wrap="word")
         self.post_text.pack(fill="both", padx=6, pady=6)
 
         # Komentar
@@ -78,7 +96,7 @@ class App:
         # Grup
         r = ttk.LabelFrame(frm, text="Daftar grup (satu link per baris; untuk grup berbeda per akun, beri judul [akun1.json], [akun2.json], dst.)")
         r.pack(fill="both", **pad)
-        self.groups_text = scrolledtext.ScrolledText(r, height=5, wrap="none")
+        self.groups_text = scrolledtext.ScrolledText(r, height=4, wrap="none")
         self.groups_text.pack(fill="both", padx=6, pady=6)
 
         # Temukan grup
@@ -124,7 +142,7 @@ class App:
         # Komentar pending (menunggu persetujuan admin grup)
         r = ttk.LabelFrame(frm, text="Komentar pending (menunggu persetujuan admin)")
         r.pack(fill="x", **pad)
-        self.pending_list = tk.Listbox(r, height=4)
+        self.pending_list = tk.Listbox(r, height=3)
         self.pending_list.pack(side="left", fill="x", expand=True, padx=6, pady=6)
         b = ttk.Frame(r)
         b.pack(side="right", padx=6)
@@ -138,7 +156,7 @@ class App:
         # Log
         r = ttk.LabelFrame(frm, text="Log")
         r.pack(fill="both", expand=True, **pad)
-        self.log = scrolledtext.ScrolledText(r, height=10, state="disabled")
+        self.log = scrolledtext.ScrolledText(r, height=8, state="disabled")
         self.log.pack(fill="both", expand=True, padx=6, pady=6)
 
         self.load_settings()
