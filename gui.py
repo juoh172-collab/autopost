@@ -32,10 +32,11 @@ class App:
     def __init__(self, root):
         self.root = root
         root.title("Auto Post Facebook Group")
-        root.geometry("760x860")
+        root.geometry("760x980")
         self.log_q = queue.Queue()
         self.thread = None
         self.images = []
+        self.pending_ids = []
 
         sys.stdout = QueueWriter(self.log_q)
         sys.stderr = QueueWriter(self.log_q)
@@ -120,6 +121,20 @@ class App:
         self.stop_btn = ttk.Button(r, text="■ Berhenti", command=self.stop, state="disabled")
         self.stop_btn.pack(side="left", **pad)
 
+        # Komentar pending (menunggu persetujuan admin grup)
+        r = ttk.LabelFrame(frm, text="Komentar pending (menunggu persetujuan admin)")
+        r.pack(fill="x", **pad)
+        self.pending_list = tk.Listbox(r, height=4)
+        self.pending_list.pack(side="left", fill="x", expand=True, padx=6, pady=6)
+        b = ttk.Frame(r)
+        b.pack(side="right", padx=6)
+        ttk.Button(b, text="Cek komentar pending",
+                   command=self.check_pending).pack(fill="x")
+        ttk.Button(b, text="Hapus item terpilih",
+                   command=self.remove_pending).pack(fill="x")
+        ttk.Button(b, text="Hapus semua",
+                   command=self.clear_pending).pack(fill="x")
+
         # Log
         r = ttk.LabelFrame(frm, text="Log")
         r.pack(fill="both", expand=True, **pad)
@@ -127,6 +142,7 @@ class App:
         self.log.pack(fill="both", expand=True, padx=6, pady=6)
 
         self.load_settings()
+        self.refresh_pending()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.poll_log()
 
@@ -200,6 +216,73 @@ class App:
     def set_running(self, running):
         self.start_btn.configure(state="disabled" if running else "normal")
         self.stop_btn.configure(state="normal" if running else "disabled")
+        if not running:
+            self.refresh_pending()
+
+    # ---------- komentar pending ----------
+    def refresh_pending(self):
+        entries, dropped = bot.prune_pending_comments(bot.load_pending_comments())
+        if dropped:
+            bot.save_pending_comments(entries)
+        self.pending_ids = [e.get("id") for e in entries]
+        self.pending_list.delete(0, "end")
+        if not entries:
+            self.pending_list.insert("end", "(tidak ada komentar pending)")
+        for entry in entries:
+            self.pending_list.insert("end", bot.format_pending_line(entry))
+
+    def remove_pending(self):
+        selection = self.pending_list.curselection()
+        if not selection or selection[0] >= len(self.pending_ids):
+            messagebox.showwarning("Komentar pending", "Pilih item pending dulu.")
+            return
+        bot.remove_pending_comment(self.pending_ids[selection[0]])
+        self.refresh_pending()
+        print("[*] Satu item komentar pending dihapus manual.")
+
+    def clear_pending(self):
+        if not self.pending_ids:
+            return
+        if not messagebox.askyesno(
+                "Komentar pending",
+                f"Hapus semua {len(self.pending_ids)} komentar pending? "
+                "Komentar itu tidak akan dikirim lagi."):
+            return
+        bot.clear_pending_comments()
+        self.refresh_pending()
+        print("[*] Semua komentar pending dihapus manual.")
+
+    def check_pending(self):
+        if self.thread and self.thread.is_alive():
+            messagebox.showwarning("Sedang berjalan", "Tunggu proses saat ini selesai.")
+            return
+        entries = bot.load_pending_comments()
+        if not entries:
+            messagebox.showinfo("Komentar pending", "Tidak ada komentar pending.")
+            self.refresh_pending()
+            return
+        accounts = []
+        for entry in entries:
+            if entry.get("account") not in accounts:
+                accounts.append(entry["account"])
+        missing = [a for a in accounts
+                   if not os.path.exists(os.path.join(DATA_DIR, a))]
+        if missing:
+            messagebox.showwarning("Belum login", "File sesi belum ada: " + ", ".join(missing))
+            return
+        bot.STOP.clear()
+
+        def work():
+            try:
+                bot.check_pending_comments(accounts)
+            except Exception as e:
+                print(f"[-] Gagal cek komentar pending: {e}")
+            finally:
+                self.root.after(0, lambda: self.set_running(False))
+
+        self.set_running(True)
+        self.thread = threading.Thread(target=work, daemon=True)
+        self.thread.start()
 
     # ---------- aksi ----------
     def create_session(self):

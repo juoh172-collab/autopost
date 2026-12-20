@@ -72,3 +72,20 @@ per akun, dan API `/api/run`, `/api/status`, `/api/stop` dengan API key.
 
 ## Mode terminal (lama)
 `python main.py` tetap bisa dipakai dengan mengedit konfigurasi di bagian atas `main.py`.
+
+## Komentar pending (menunggu persetujuan admin)
+
+Bila postingan terkirim tetapi belum muncul karena menunggu persetujuan
+admin grup, komentar otomatis tidak dilewatkan selamanya: aplikasi
+mencatatnya ke antrean `pending_comments.json` di folder data. Antrean
+dicek otomatis setiap batch dijalankan (sebelum posting baru) dan bisa
+dicek manual lewat tombol **Cek komentar pending** di GUI. Postingan
+yang sudah disetujui langsung dikomentari satu kali lalu catatannya
+dihapus; pengaman waktu posting dan pemeriksaan komentar yang sama
+mencegah komentar menempel ke postingan lama atau terkirim dobel,
+walaupun teks postingan selalu sama. Catatan yang lebih dari 3 hari
+dibuang otomatis. Daftar pending tampil di GUI dan bisa dihapus per
+item atau semuanya. Pada postingan anonim, komentar anonim dicoba
+dulu bila Facebook menawarkannya; bila tidak ada, komentar tetap
+dikirim dengan nama akun asli.
+
